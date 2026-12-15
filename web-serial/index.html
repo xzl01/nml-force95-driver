@@ -186,6 +186,14 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 
   <section class="card">
     <div class="cardhead">
+      <div><div class="kicker">MODIFIER LAYOUT</div><h2>Mac / Win 键位</h2></div>
+      <button class="btn small" id="btn-kbmode" disabled>切换 Mac / Win</button>
+    </div>
+    <div id="kbmode-meta" class="tiny">Win 键位（默认） · Alt = Option / GUI = Win</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
       <div><div class="kicker">RAPID TRIGGER</div><h2>快速触发 RT</h2></div>
       <div class="ctlrow">
         <button class="btn small" id="btn-rt-read" disabled>读取 RT</button>
@@ -209,7 +217,7 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
     <div id="live" class="live"><div class="placeholder">— 等待按压 —</div></div>
   </section>
 
-  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 快速触发 RT / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
+  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 快速触发 RT / Mac·Win 键位 / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
 </div>
 
 <script type="module">
@@ -238,7 +246,7 @@ function setStatus(t, cls) {
 }
 
 function connected(on) {
-  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set']) $(id).disabled = !on;
+  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set','btn-kbmode']) $(id).disabled = !on;
 }
 
 function showInfo(info) {
@@ -594,6 +602,53 @@ $('btn-rt-set').onclick = async () => {
     if (r.ok) { await readRt(); $('rt-meta').textContent = '✓ RT applied · ' + $('rt-meta').textContent; }
     else $('rt-meta').textContent = '✗ ' + r.error;
   } catch (e) { $('rt-meta').textContent = '设置失败: ' + e.message; }
+};
+
+const SWAPCODE = {458978:458979, 458979:458978, 458982:458983, 458983:458982};
+let KB_SWAP = (function () { try { return localStorage.getItem('nml.kbmode') === 'mac'; } catch (e) { return false; } })();
+function setKbMeta() {
+  $('kbmode-meta').textContent = KB_SWAP
+    ? 'Mac 键位 · Alt ↔ Command(GUI) 已交换'
+    : 'Win 键位（默认） · Alt = Option / GUI = Win';
+}
+setKbMeta();
+function sensorSigOf(cfg) {
+  const d = {};
+  for (const [fn, wt, v] of decodeFields(cfg)) if (fn === 1 && wt === 2) {
+    const ef = decodeFields(v); const code = gv(ef, 1);
+    if (SWAPCODE[code]) d[code] = Array.from(gb(ef, 2) || new Uint8Array(0)).join(',');
+  }
+  return d;
+}
+async function swapAltGui() {
+  const cfg = gb(decodeFields(await tr.request(8)), 8);
+  const before = sensorSigOf(cfg);
+  const out = [];
+  for (const [fn, wt, val] of decodeFields(cfg)) {
+    if (fn === 1 && wt === 2) {
+      const ef = decodeFields(val); const code = gv(ef, 1);
+      if (SWAPCODE[code]) { out.push([fn, wt, encodeFields(ef.map(x => x[0] === 1 ? [x[0], x[1], SWAPCODE[code]] : x))]); continue; }
+    }
+    out.push([fn, wt, val]);
+  }
+  await tr.message(1, 8, encodeFields(out));
+  await sleep(1200);
+  const cfg2 = gb(decodeFields(await tr.request(8)), 8);
+  const after = sensorSigOf(cfg2);
+  let ok = true;
+  for (const c of Object.keys(before)) { if (after[SWAPCODE[Number(c)]] !== before[c]) ok = false; }
+  return { ok, before, after };
+}
+$('btn-kbmode').onclick = async () => {
+  try {
+    const r = await swapAltGui();
+    if (r.ok) {
+      KB_SWAP = !KB_SWAP;
+      try { localStorage.setItem('nml.kbmode', KB_SWAP ? 'mac' : 'win'); } catch (e) {}
+      setKbMeta();
+      $('kbmode-meta').textContent = '✓ ' + $('kbmode-meta').textContent;
+    } else $('kbmode-meta').textContent = '✗ 读回映射不符合预期（未切换状态）';
+  } catch (e) { $('kbmode-meta').textContent = '切换失败: ' + e.message; }
 };
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
