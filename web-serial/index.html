@@ -221,7 +221,7 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, fBytes, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
