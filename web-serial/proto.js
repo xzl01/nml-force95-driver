@@ -42,7 +42,7 @@ export function decodeFields(buf) {
     if (wt === 0) { [v, i] = readVarint(buf, i); out.push([fn, wt, v]); }
     else if (wt === 2) { let l; [l, i] = readVarint(buf, i); v = buf.subarray(i, i + l); i += l; out.push([fn, wt, v]); }
     else if (wt === 5) { v = new DataView(buf.buffer, buf.byteOffset + i, 4).getUint32(0, true); i += 4; out.push([fn, wt, v]); }
-    else if (wt === 1) { v = Number(new DataView(buf.buffer, buf.byteOffset + i, 8).getBigUint64(0, true)); i += 8; out.push([fn, wt, v]); }
+    else if (wt === 1) { v = buf.subarray(i, i + 8); i += 8; out.push([fn, wt, v]); }
     else throw new Error('unsupported wire type ' + wt);
   }
   return out;
@@ -128,6 +128,54 @@ export function lightProfileBody(st, mode, brightness, rgb, speed) {
   if (st.effect_param) b = concat(b, fVarint(8, st.effect_param));
   b = concat(b, fBytes(7, concat(fVarint(1, 1), fVarint(2, 1))));
   return b;
+}
+
+export function f64(b) { return new DataView(b.buffer, b.byteOffset, 8).getFloat64(0, true); }
+
+export function blocksCost(unions, mem) {
+  const UB = mem[2] || 12, ZB = mem[3] || 12, RT = mem[4] || 14, AN = mem[5] || 8;
+  const KM = mem[6] || 164, AE = mem[7] || 14, BE = mem[8] || 12;
+  let total = 0;
+  for (const u of unions) {
+    total += UB;
+    for (const [n, w, v] of decodeFields(u)) if (n === 2 && w === 2) {
+      total += ZB;
+      const zf = decodeFields(v);
+      const a4 = zf.find(x => x[0] === 4);
+      if (!a4) continue;
+      for (const [a, b, c] of decodeFields(a4[2])) {
+        if (a === 7) total += RT;
+        else if (a === 6 || a === 10) total += AN;
+        else if (a === 3) {
+          total += KM;
+          for (const [n2, w2, v2] of decodeFields(c)) if (n2 === 5 || n2 === 6) {
+            const ef = decodeFields(v2);
+            total += ef.some(x => x[0] === 1) ? AE : BE;
+          }
+        }
+      }
+    }
+  }
+  return total;
+}
+
+export function buildRtUnion(key, dd, du) {
+  const rt = concat(fVarint(1, dd), fVarint(3, key), fVarint(4, du));
+  const act = concat(fVarint(1, 1337), fBytes(7, rt));
+  const zb = new Uint8Array(8); new DataView(zb.buffer).setFloat64(0, 1.0, true);
+  const zone = concat(emitVarint(2 * 8 + 1), zb, fBytes(4, act));
+  return concat(fBytes(2, zone), fVarint(4, key));
+}
+
+export function unionRtInfo(u) {
+  for (const [fn, wt, v] of decodeFields(u)) if (fn === 2) {
+    const zf = decodeFields(v);
+    const a4 = zf.find(x => x[0] === 4);
+    if (!a4) continue;
+    const rf = decodeFields(a4[2]).find(x => x[0] === 7);
+    if (rf) { const r = decodeFields(rf[2]); return { key: gv(decodeFields(u), 4), dd: gv(r, 1), du: gv(r, 4) }; }
+  }
+  return null;
 }
 
 export class Transport {

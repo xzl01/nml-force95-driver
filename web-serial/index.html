@@ -186,17 +186,34 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 
   <section class="card">
     <div class="cardhead">
+      <div><div class="kicker">RAPID TRIGGER</div><h2>快速触发 RT</h2></div>
+      <div class="ctlrow">
+        <button class="btn small" id="btn-rt-read" disabled>读取 RT</button>
+        <button class="btn small" id="btn-rt-set" disabled>应用 RT</button>
+      </div>
+    </div>
+    <div class="formrow">
+      <label>键 <select id="rt-key"></select></label>
+      <label>按下阈值 <input id="rt-th" type="number" min="11" max="100" value="20"></label>
+      <label>按下灵敏度 <input id="rt-dd" type="number" min="1" max="50" value="5"></label>
+      <label>抬起灵敏度 <input id="rt-du" type="number" min="1" max="50" value="5"></label>
+    </div>
+    <div id="rt-meta" class="tiny">—</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
       <div><div class="kicker">KEYDATA STREAM</div><h2>实时压感 <span id="live-meta" class="tiny"></span></h2></div>
       <button class="btn" id="btn-mon" disabled>开始压感监控</button>
     </div>
     <div id="live" class="live"><div class="placeholder">— 等待按压 —</div></div>
   </section>
 
-  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、快速触发（RT）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
+  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 快速触发 RT / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
@@ -221,7 +238,7 @@ function setStatus(t, cls) {
 }
 
 function connected(on) {
-  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set']) $(id).disabled = !on;
+  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set']) $(id).disabled = !on;
 }
 
 function showInfo(info) {
@@ -266,7 +283,7 @@ $('btn-disconnect').onclick = async () => {
 let LAST_KEYS = null;
 
 function fillKeySelects(keys) {
-  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority']) {
+  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority', 'rt-key']) {
     const sel = $(id); if (!sel) continue;
     const cur = sel.value;
     sel.textContent = '';
@@ -485,6 +502,99 @@ function demo() {
   $('socd-strategy').value = '1'; $('socd-enabled').checked = true;
   $('socd-meta').textContent = 'found · strategy 1 · enabled true · priority 458756';
 }
+
+let UNION_CACHE = null;
+function rawUnions(pf) { return decodeFields(pf).filter(x => x[0] === 3).map(x => x[2]); }
+async function memState() {
+  const mf = decodeFields(await tr.request(28));
+  const mem = {}; for (const [n, w, v] of mf) if (w === 0) mem[n] = v;
+  const cf = decodeFields(await tr.request(29));
+  return { mem, total: gv(cf, 1), free: gv(cf, 2) };
+}
+async function hbState() {
+  const f = decodeFields(await tr.request(6));
+  return gv(decodeFields(gb(f, 6) || new Uint8Array(0)), 2);
+}
+async function effectiveUnions(pf) {
+  const ms = await memState();
+  if (UNION_CACHE && UNION_CACHE.total === ms.total && UNION_CACHE.free === ms.free) return UNION_CACHE.unions;
+  return rawUnions(pf);
+}
+async function commitUnions(unions, srt) {
+  if (await hbState() !== 0) return { ok: false, error: 'device status not NORMAL' };
+  let ms = await memState();
+  const need = blocksCost(unions, ms.mem);
+  if (need > ms.total) return { ok: false, error: 'profile memory need ' + need + ' > ' + ms.total };
+  await tr.message(1, 50, fBytes(3, fVarint(1, 1)));
+  await sleep(200);
+  if (await hbState() !== 1) {
+    await tr.message(1, 50, fBytes(3, fVarint(1, 0)));
+    return { ok: false, error: 'protection did not enter ForceCancel' };
+  }
+  let protOn = true;
+  try {
+    await tr.message(1, 9, fBytes(1, new TextEncoder().encode('Default')));
+    await sleep(80);
+    const nm = new TextEncoder().encode('Force95 Web');
+    for (const u of unions) {
+      await tr.message(1, 9, concat(fBytes(1, nm), fVarint(2, 424242), fBytes(3, u)));
+      await sleep(30);
+    }
+    if (srt && Object.keys(srt).length) {
+      let cm = new Uint8Array(0);
+      for (const [code, t] of Object.entries(srt)) cm = concat(cm, fBytes(1, concat(fVarint(1, Number(code)), fVarint(5, t * 100), fVarint(6, 200))));
+      await tr.message(1, 8, cm);
+      await sleep(800);
+    }
+    await tr.message(1, 50, fBytes(3, fVarint(1, 0)));
+    protOn = false;
+    await sleep(200);
+    if (await hbState() !== 0) return { ok: false, error: 'device did not return to NORMAL' };
+    ms = await memState();
+    const ok = ms.free === ms.total - need;
+    if (ok) UNION_CACHE = { total: ms.total, free: ms.free, unions: unions };
+    return { ok: ok, error: ok ? null : 'readback mismatch' };
+  } finally {
+    if (protOn) { try { await tr.message(1, 50, fBytes(3, fVarint(1, 0))); await sleep(200); } catch (e) {} }
+  }
+}
+function rtInfoFromUnions(unions, cfg) {
+  const kc = parseKeyConfig(cfg); const th = {};
+  for (const k of kc.keys) th[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+  const arr = [];
+  for (const u of unions) { const ri = unionRtInfo(u); if (ri) arr.push({ key: ri.key, dd: ri.dd, du: ri.du, threshold: th[ri.key] }); }
+  return arr;
+}
+async function readRt() {
+  if (!tr) return;
+  const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+  const cfg = gb(decodeFields(await tr.request(8)), 8);
+  const unions = await effectiveUnions(pf);
+  const arr = rtInfoFromUnions(unions, cfg);
+  $('rt-meta').textContent = arr.length ? arr.map(x => label(x.key) + ' ↓' + x.dd + ' ↑' + x.du + ' th' + x.threshold).join('  |  ') : 'no RT unions';
+}
+$('btn-rt-read').onclick = () => readRt().catch(e => $('rt-meta').textContent = '读取失败: ' + e.message);
+$('btn-rt-set').onclick = async () => {
+  try {
+    const code = Number($('rt-key').value), th = Number($('rt-th').value), dd = Number($('rt-dd').value), du = Number($('rt-du').value);
+    if (!(th >= 11 && th <= 100)) { $('rt-meta').textContent = 'threshold 11..100'; return; }
+    if (!(dd >= 1 && dd <= 50 && du >= 1 && du <= 50)) { $('rt-meta').textContent = 'delta 1..50'; return; }
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const cfg = gb(decodeFields(await tr.request(8)), 8);
+    const unions = await effectiveUnions(pf);
+    const nonRt = [], rtOld = [];
+    for (const u of unions) (unionRtInfo(u) ? rtOld : nonRt).push(u);
+    const keepRt = rtOld.filter(u => unionRtInfo(u).key !== code);
+    const out = [...nonRt, ...keepRt, buildRtUnion(code, dd, du)];
+    const kc = parseKeyConfig(cfg); const thOf = {};
+    for (const k of kc.keys) thOf[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+    const srt = {};
+    for (const u of out) { const ri = unionRtInfo(u); if (ri) { const t = ri.key === code ? th : thOf[ri.key]; if (t !== null && t !== undefined) srt[ri.key] = t; } }
+    const r = await commitUnions(out, srt);
+    if (r.ok) { await readRt(); $('rt-meta').textContent = '✓ RT applied · ' + $('rt-meta').textContent; }
+    else $('rt-meta').textContent = '✗ ' + r.error;
+  } catch (e) { $('rt-meta').textContent = '设置失败: ' + e.message; }
+};
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
 </script>
