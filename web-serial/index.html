@@ -374,7 +374,7 @@ function hexToRgb(s) { return parseInt(String(s).replace('#', ''), 16) & 0xfffff
 
 async function readLight() {
   if (!tr) return;
-  const st = parseLight(await tr.request(48));
+  const st = parseLight(gb(decodeFields(await tr.request(48)), 48) || new Uint8Array(0));
   LIGHT = st;
   $('light-mode').value = String(st.mode);
   $('light-bright').value = String(st.brightness);
@@ -390,11 +390,11 @@ async function applyLight(mode, br, rgb, speed) {
   const st = LIGHT || {};
   await tr.message(1, 44, lightProfileBody(st, mode, br, rgb, speed));
   await sleep(150);
-  let s2 = parseLight(await tr.request(48));
+  let s2 = parseLight(gb(decodeFields(await tr.request(48)), 48) || new Uint8Array(0));
   if ($('light-store').checked) {
     await tr.message(1, 49, concat(fVarint(1, 1), fVarint(2, st.id || 1)));
     await sleep(600);
-    s2 = parseLight(await tr.request(48));
+    s2 = parseLight(gb(decodeFields(await tr.request(48)), 48) || new Uint8Array(0));
   }
   LIGHT = s2;
   $('light-mode').value = String(s2.mode);
@@ -514,9 +514,11 @@ function demo() {
 let UNION_CACHE = null;
 function rawUnions(pf) { return decodeFields(pf).filter(x => x[0] === 3).map(x => x[2]); }
 async function memState() {
-  const mf = decodeFields(await tr.request(28));
+  const r28 = await tr.request(28);
+  const mf = decodeFields(gb(decodeFields(r28), 28) || new Uint8Array(0));
   const mem = {}; for (const [n, w, v] of mf) if (w === 0) mem[n] = v;
-  const cf = decodeFields(await tr.request(29));
+  const r29 = await tr.request(29);
+  const cf = decodeFields(gb(decodeFields(r29), 29) || new Uint8Array(0));
   return { mem, total: gv(cf, 1), free: gv(cf, 2) };
 }
 async function hbState() {
