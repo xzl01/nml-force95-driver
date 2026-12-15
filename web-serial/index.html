@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NML Force95 · Web Serial 驱动</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; margin: 24px auto; max-width: 1000px; padding: 0 16px; color: #1c1c1c; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .sub, .note { color: #666; font-size: 13px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
+  button { padding: 6px 14px; border: 1px solid #bbb; border-radius: 6px; background: #f6f6f6; font-size: 14px; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  #status { color: #333; }
+  pre { background: #f5f5f5; padding: 10px; border-radius: 6px; overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border-bottom: 1px solid #ddd; padding: 3px 8px; text-align: left; }
+  .scroll { max-height: 320px; overflow: auto; border: 1px solid #eee; }
+  #live { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+  .lv { border: 1px solid #ccc; border-radius: 4px; padding: 2px 8px; background: #fafafa; }
+  .err { color: #b00020; }
+  .ok { color: #116611; }
+</style>
+</head>
+<body>
+<h1>NML Force95 · Web Serial 驱动</h1>
+<p class="sub">纯静态 —— 浏览器直接通过 Web Serial 与键盘通信，不需要 Python。</p>
+
+<div class="bar">
+  <button id="btn-connect">连接设备</button>
+  <button id="btn-disconnect" disabled>断开</button>
+  <span id="status">未连接</span>
+</div>
+<p class="note">需要桌面版 Chrome / Edge（Safari、Firefox 不支持 Web Serial）。HTTPS 或 localhost 才可用 —— GitHub Pages 是 HTTPS，满足条件。
+点击「连接设备」后，在浏览器弹窗里选 NML Force Sensor 的串口（VID 0483 / PID 5740）。</p>
+
+<h2>设备信息</h2>
+<pre id="info">—</pre>
+
+<h2>压力阈值 <button id="btn-th" disabled>读取阈值</button> <span id="th-meta" class="sub"></span></h2>
+<div class="scroll"><table>
+<thead><tr><th>键</th><th>code</th><th>按下阈值</th><th>up (raw)</th></tr></thead>
+<tbody id="th-body"></tbody>
+</table></div>
+
+<h2>实时压感（KeyData） <button id="btn-mon" disabled>开始压感监控</button> <span id="live-meta" class="sub"></span></h2>
+<div id="live">—</div>
+
+<p class="note">本页是最小版 Web Serial 移植：连接 / 握手 / 设备信息 / 读阈值 / 实时 KeyData。灯光、压力动作、RT、SOCD 等还没搬过来。</p>
+
+<script type="module">
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint } from './proto.js';
+
+let HID = {};
+fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; });
+
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let tr = null;
+let mon = { on: false, orig: null };
+
+function label(code) {
+  if (Math.floor(code / 65536) === 7) {
+    const nm = HID[String(code % 65536)];
+    if (nm) return nm;
+  }
+  if (code === 0xFF0000FF) return 'Special';
+  return '0x' + code.toString(16).toUpperCase().padStart(8, '0');
+}
+
+function setStatus(t, cls) { $('status').textContent = t; $('status').className = cls || ''; }
+
+function connected(on) {
+  $('btn-disconnect').disabled = !on;
+  $('btn-th').disabled = !on;
+  $('btn-mon').disabled = !on;
+}
+
+$('btn-connect').onclick = async () => {
+  try {
+    if (tr) { try { await stopMon(); await tr.close(); } catch (e) {} tr = null; }
+    tr = new Transport();
+    tr.onError = e => setStatus('串口错误: ' + e.message, 'err');
+    setStatus('请求串口… (在弹窗选 NML Force Sensor)');
+    await tr.open();
+    setStatus('已打开串口，握手…');
+    const hs = await tr.handshake();
+    const info = parseDevice(hs);
+    $('info').textContent = JSON.stringify(info, null, 2);
+    setStatus('已连接: ' + info.name + ' · fw ' + info.firmware, 'ok');
+    connected(true);
+  } catch (e) {
+    setStatus('连接失败: ' + e.message, 'err');
+  }
+};
+
+$('btn-disconnect').onclick = async () => {
+  try { if (mon.on) await stopMon(); } catch (e) {}
+  if (tr) { try { await tr.close(); } catch (e) {} tr = null; }
+  connected(false);
+  setStatus('已断开');
+};
+
+$('btn-th').onclick = async () => {
+  if (!tr) return;
+  try {
+    const resp = await tr.request(8);
+    const cfg = gb(decodeFields(resp), 8);
+    const kc = parseKeyConfig(cfg);
+    const tb = $('th-body'); tb.textContent = '';
+    for (const k of kc.keys) {
+      const row = document.createElement('tr');
+      const td = (t) => { const c = document.createElement('td'); c.textContent = t; row.appendChild(c); };
+      td(label(k.code)); td('0x' + k.code.toString(16).toUpperCase().padStart(8, '0'));
+      td(k.down === null ? '—' : String(Math.floor(k.down / 100)));
+      td(k.up === null ? '—' : String(k.up));
+      tb.appendChild(row);
+    }
+    $('th-meta').textContent = 'name=' + kc.name + ' · v' + kc.version.join('.') + ' · mode ' + kc.mode + ' · ' + kc.keys.length + ' keys';
+  } catch (e) { $('th-meta').textContent = '读取失败: ' + e.message; $('th-meta').className = 'sub err'; }
+};
+
+function renderLive(ks) {
+  const arr = ks.filter(k => k.level > 0).sort((a, b) => b.level - a.level).slice(0, 16);
+  const el = $('live'); el.textContent = '';
+  if (!arr.length) { el.textContent = '（无按压）'; return; }
+  for (const k of arr) {
+    const d = document.createElement('span'); d.className = 'lv';
+    d.textContent = label(k.code) + ' ' + k.level + '%';
+    el.appendChild(d);
+  }
+}
+
+async function stopMon() {
+  if (!tr) return;
+  mon.on = false;
+  tr.onKeyData = null;
+  try { if (mon.orig !== null) await tr.message(1, 13, fVarint(1, mon.orig)); } catch (e) {}
+  $('btn-mon').textContent = '开始压感监控';
+  $('live-meta').textContent = '已停止（已恢复 interval）';
+}
+
+$('btn-mon').onclick = async () => {
+  if (!tr) return;
+  if (mon.on) { await stopMon(); return; }
+  try {
+    const r = await tr.request(13);
+    const kf = decodeFields(gb(decodeFields(r), 13) || new Uint8Array(0));
+    mon.orig = gv(kf, 1, 0);
+    await tr.message(1, 13, fVarint(1, 20));
+    await sleep(80);
+    const r2 = await tr.request(13);
+    const iv = gv(decodeFields(gb(decodeFields(r2), 13) || new Uint8Array(0)), 1, 0);
+    mon.on = true;
+    tr.onKeyData = (kd) => { try { renderLive(parseKeyData(kd)); } catch (e) {} };
+    $('btn-mon').textContent = '停止压感监控';
+    $('live-meta').textContent = 'streaming ' + iv + ' ms (orig ' + mon.orig + ')';
+  } catch (e) {
+    $('live-meta').textContent = '启动失败: ' + e.message;
+  }
+};
+
+window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
+</script>
+</body>
+</html>

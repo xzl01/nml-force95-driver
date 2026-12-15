@@ -1,0 +1,207 @@
+// NML Force95 Web Serial protocol (browser port of nml_core.py).
+// 0x50 frame = type(1) + int32le length(4) + payload + XOR(1)
+
+export const PROTOCOL_FRAME = 0x50;
+
+export function concat(...arrs) {
+  let n = 0; for (const a of arrs) n += a.length;
+  const out = new Uint8Array(n); let p = 0;
+  for (const a of arrs) { out.set(a, p); p += a.length; }
+  return out;
+}
+
+export function emitVarint(n) {
+  const out = [];
+  while (n >= 128) { out.push((n % 128) | 128); n = Math.floor(n / 128); }
+  out.push(n);
+  return Uint8Array.from(out);
+}
+
+export function readVarint(buf, i) {
+  let x = 0, sh = 0;
+  for (;;) {
+    const b = buf[i++];
+    if (b === undefined) throw new Error('truncated varint');
+    x += (b & 127) * Math.pow(2, sh);
+    if ((b & 128) === 0) return [x, i];
+    sh += 7;
+    if (sh > 49) throw new Error('varint too long');
+  }
+}
+
+export function fVarint(num, val) { return concat(emitVarint(num * 8), emitVarint(val)); }
+export function fBytes(num, bytes) { return concat(emitVarint(num * 8 + 2), emitVarint(bytes.length), bytes); }
+
+// decodeFields -> array of [fieldNo, wireType, value]
+export function decodeFields(buf) {
+  const out = []; let i = 0;
+  while (i < buf.length) {
+    let key; [key, i] = readVarint(buf, i);
+    const fn = Math.floor(key / 8), wt = key % 8;
+    let v;
+    if (wt === 0) { [v, i] = readVarint(buf, i); out.push([fn, wt, v]); }
+    else if (wt === 2) { let l; [l, i] = readVarint(buf, i); v = buf.subarray(i, i + l); i += l; out.push([fn, wt, v]); }
+    else if (wt === 5) { v = new DataView(buf.buffer, buf.byteOffset + i, 4).getUint32(0, true); i += 4; out.push([fn, wt, v]); }
+    else if (wt === 1) { v = Number(new DataView(buf.buffer, buf.byteOffset + i, 8).getBigUint64(0, true)); i += 8; out.push([fn, wt, v]); }
+    else throw new Error('unsupported wire type ' + wt);
+  }
+  return out;
+}
+
+export function gv(fs, n, d = 0) { for (const [fn, wt, val] of fs) if (fn === n) return val; return d; }
+export function gb(fs, n) { for (const [fn, wt, val] of fs) if (fn === n) return val; return null; }
+export function gbs(fs, n) { const a = []; for (const [fn, wt, val] of fs) if (fn === n) a.push(val); return a; }
+export function hasFn(fs, n) { return fs.some(x => x[0] === n); }
+
+const TD = new TextDecoder('utf-8');
+
+export function parseDevice(hsPayload) {
+  const sub = gb(decodeFields(hsPayload), 3) || new Uint8Array(0);
+  const f = decodeFields(sub);
+  const ser = gb(f, 15) || new Uint8Array(0);
+  let hex = ''; for (const b of ser) hex += b.toString(16).padStart(2, '0');
+  return {
+    id: gv(f, 1),
+    name: TD.decode(gb(f, 2) || new Uint8Array(0)),
+    revision: TD.decode(gb(f, 3) || new Uint8Array(0)) + gv(f, 4),
+    scan_type: gv(f, 5),
+    firmware: gv(f, 6) + '.' + gv(f, 7) + '.' + gv(f, 8),
+    lib: gv(f, 9) + '.' + gv(f, 10) + '.' + gv(f, 11),
+    protocol: gv(f, 12) + '.' + gv(f, 13) + '.' + gv(f, 14),
+    serial_hex: hex,
+  };
+}
+
+export function parseKeyConfig(cfg) {
+  const f = decodeFields(cfg);
+  const keys = [];
+  for (const [fn, wt, val] of f) if (fn === 1) {
+    const ef = decodeFields(val);
+    keys.push({ code: gv(ef, 1), down: hasFn(ef, 5) ? gv(ef, 5) : null,
+                up: hasFn(ef, 6) ? gv(ef, 6) : null });
+  }
+  return { name: TD.decode(gb(f, 2) || new Uint8Array(0)),
+           version: [gv(f, 3), gv(f, 4), gv(f, 5)],
+           mode: hasFn(f, 6) ? gv(f, 6) : null, keys };
+}
+
+export function parseKeyData(kd) {
+  const out = [];
+  for (const [fn, wt, val] of decodeFields(kd)) if (fn === 1) {
+    const ef = decodeFields(val);
+    const code = gv(ef, 1), packedv = gv(ef, 2);
+    const rawForce = packedv % 65536;
+    const tuned = Math.floor(packedv / 65536) % 65536;
+    out.push({ code, level: Math.floor(tuned / 100 + 0.5), raw: rawForce });
+  }
+  return out;
+}
+
+export class Transport {
+  constructor() {
+    this.port = null; this.reader = null; this.writer = null;
+    this.buf = new Uint8Array(0); this.xid = 0; this.waiters = new Map();
+    this.onKeyData = null; this.onError = null;
+  }
+
+  nextXid() { this.xid = (this.xid + 1) & 0xffff; if (!this.xid) this.xid = 1; return this.xid; }
+
+  async open() {
+    if (!('serial' in navigator)) throw new Error('Web Serial 不支持：请用桌面版 Chrome/Edge');
+    const port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 1152000, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
+    try { await port.setSignals({ dataTerminalReady: true, requestToSend: true }); } catch (e) {}
+    this.port = port;
+    this.writer = port.writable.getWriter();
+    this.reader = port.readable.getReader();
+    this._loop();
+  }
+
+  async _loop() {
+    try {
+      for (;;) {
+        const r = await this.reader.read();
+        if (r.done) break;
+        if (r.value && r.value.length) this._feed(r.value);
+      }
+    } catch (e) { if (this.onError) this.onError(e); }
+  }
+
+  _feed(chunk) { this.buf = concat(this.buf, chunk); this._drain(); }
+
+  _drain() {
+    for (;;) {
+      const b = this.buf;
+      if (b.length < 1) break;
+      if (b[0] !== 0x50 && b[0] !== 0x53 && b[0] !== 0x54) {
+        let k = 1;
+        while (k < b.length && b[k] !== 0x50 && b[k] !== 0x53 && b[k] !== 0x54) k++;
+        this.buf = b.subarray(k); continue;
+      }
+      if (b.length < 6) break;
+      const ln = new DataView(b.buffer, b.byteOffset, 5).getInt32(1, true);
+      if (ln < 0 || ln > 262144) { this.buf = b.subarray(1); continue; }
+      const total = 6 + ln;
+      if (b.length < total) break;
+      let x = 0; for (let i = 0; i < total - 1; i++) x ^= b[i];
+      if (x !== b[total - 1]) { this.buf = b.subarray(1); continue; }
+      const ftype = b[0];
+      const payload = b.slice(5, total - 1);
+      this.buf = b.subarray(total);
+      if (ftype === 0x50) this._proto(payload);
+    }
+  }
+
+  _proto(payload) {
+    const f = decodeFields(payload);
+    const xid = gv(f, 2);
+    const w = this.waiters.get(xid);
+    if (w) { this.waiters.delete(xid); clearTimeout(w.timer); w.resolve(payload); return; }
+    const kd = gb(f, 14);
+    if (kd && this.onKeyData) this.onKeyData(kd);
+  }
+
+  async _send(payload) {
+    const frame = new Uint8Array(payload.length + 6);
+    frame[0] = 0x50;
+    new DataView(frame.buffer).setInt32(1, payload.length, true);
+    frame.set(payload, 5);
+    let x = 0; for (let i = 0; i < frame.length - 1; i++) x ^= frame[i];
+    frame[frame.length - 1] = x;
+    await this.writer.write(frame);
+  }
+
+  _expect(xid, ms) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { this.waiters.delete(xid); reject(new Error('timeout xid ' + xid)); }, ms);
+      this.waiters.set(xid, { resolve, timer });
+    });
+  }
+
+  async handshake(timeoutMs = 3000) {
+    const xid = this.nextXid();
+    const p = this._expect(xid, timeoutMs);
+    await this._send(concat(fVarint(1, 0), fVarint(2, xid), fBytes(3, new Uint8Array(0))));
+    return await p;
+  }
+
+  async message(type, fieldNo, sub) {
+    const xid = this.nextXid();
+    await this._send(concat(fVarint(1, type), fVarint(2, xid), fBytes(fieldNo, sub || new Uint8Array(0))));
+    return xid;
+  }
+
+  async request(fieldNo, sub, timeoutMs = 2000) {
+    const xid = this.nextXid();
+    const p = this._expect(xid, timeoutMs);
+    await this._send(concat(fVarint(1, 0), fVarint(2, xid), fBytes(fieldNo, sub || new Uint8Array(0))));
+    return await p;
+  }
+
+  async close() {
+    try { if (this.reader) await this.reader.cancel(); } catch (e) {}
+    try { if (this.reader) this.reader.releaseLock(); } catch (e) {}
+    try { if (this.writer) this.writer.releaseLock(); } catch (e) {}
+    try { if (this.port) await this.port.close(); } catch (e) {}
+  }
+}

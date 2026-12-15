@@ -1,0 +1,47 @@
+# NML Force95 · Web Serial 静态网页驱动
+
+**不需要 Python。** 浏览器用 Web Serial API 直接打开 NML Force Sensor 的串口。
+
+## 文件
+
+- `index.html` — 页面（连接、设备信息、读阈值、KeyData 实时压感）
+- `proto.js` — JS 版协议：0x50 frame/XOR、varint/protobuf、`Transport`（xid 请求应答）
+- `hid_names.json` — HID 键名表
+- `test_samples.json` — 从真机抓的解码测试样本（可选）
+
+## 限制（Web Serial）
+
+- 需要 **桌面版 Chrome / Edge**（Safari、Firefox 不支持 Web Serial）
+- 需要安全上下文：**HTTPS**（GitHub Pages 是）或 `localhost`
+- 点击「连接设备」后在浏览器弹窗里选串口（NML Force Sensor, VID 0483 / PID 5740）
+- 手机 / iPad 不行
+- 只支持一个标签页占用串口
+
+## 本地测试
+
+```bash
+cd web-serial
+python3 -m http.server 8000     # 只是静态文件服务器，不做任何串口操作
+# Chrome 打开 http://localhost:8000
+```
+（也可以直接 double-click index.html，但 file:// 可能不是安全上下文，建议用 localhost）
+
+## 部署到 GitHub Pages
+
+这个目录是纯静态的，可以直接作为 Pages 根目录：
+
+1. 建一个 GitHub 仓库，把本目录内容推到 `main`
+2. Settings → Pages → Deploy from a branch → `main` / `(root)`
+3. 打开 `https://<user>.github.io/<repo>/`
+
+用 Actions 也行（actions/upload-pages-artifact + deploy-pages）。
+
+⚠️ 不要把这个仓库的 `decompiled/`、`extracted/` 上传（官方反编译/资源文件）。
+只发布 `web-serial/` 这个静态目录即可。
+
+## 已实现 / 未实现
+
+已实现（已用真机样本对照验证 JS 解码）：
+连接 → 握手 → 设备信息 (name/fw/serial) → 读 KeyConfiguration 阈值表 → 开始/停止 KeyData 压力流（20ms）
+
+还没搬：设阈值、灯光、压力动作、RT、SOCD、备份等。

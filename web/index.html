@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NML Force 95 · Mac 驱动</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">NML <span>Force 95</span> <small>macOS web driver</small></div>
+  <div id="conn" class="pill">连接中…</div>
+</header>
+<nav class="tabs" id="tabs">
+  <button data-tab="overview" class="active">总览</button>
+  <button data-tab="pressure">压感</button>
+  <button data-tab="thresholds">压力阈值</button>
+  <button data-tab="light">灯光</button>
+  <button data-tab="rapid">快速触发</button>
+  <button data-tab="actions">压力动作</button>
+  <button data-tab="socd">SOCD</button>
+  <button data-tab="calib">零点校准</button>
+  <button data-tab="about">功能对照</button>
+  <button data-tab="library">动作库</button>
+</nav>
+<main>
+  <section class="tab show" id="tab-overview">
+    <div class="cards">
+      <div class="card"><div class="label">型号</div><div id="ov-name" class="big">—</div></div>
+      <div class="card"><div class="label">固件</div><div id="ov-fw" class="big">—</div></div>
+      <div class="card"><div class="label">心跳状态</div><div id="ov-status" class="big">—</div></div>
+      <div class="card"><div class="label">序列号</div><div id="ov-serial" class="mono">—</div></div>
+    </div>
+    <table class="kv">
+      <tr><th>端口</th><td id="ov-port">—</td></tr>
+      <tr><th>Revision</th><td id="ov-rev">—</td></tr>
+      <tr><th>Library / Protocol</th><td id="ov-lib">—</td></tr>
+      <tr><th>流间隔（Sensor / KeyData）</th><td id="ov-intervals">—</td></tr>
+      <tr><th>Profile 内存</th><td id="ov-pmem">—</td></tr>
+      <tr><th>设备能力</th><td id="ov-cap">—</td></tr>
+    </table>
+    <p class="note">官方 NML 驱动只支持 Windows；这里是一个 macOS 用户态驱动原型：通过 USB CDC 串口直接和键盘通信。<br>这是社区工具，不是 NML 官方软件。</p>
+    <button id="ov-refresh">刷新设备信息</button>
+    <button id="cap-refresh">读取设备能力</button>
+    <button id="cfu-ver">读取 CFU 版本（需 Input Monitoring）</button>
+    <span id="cfu-msg" class="msg"></span>
+    <div class="toolbar" style="margin-top:12px">
+      <button id="bk-export">导出设置 JSON</button>
+      <label>导入设置 <input id="bk-import" type="file" accept=".json,application/json"></label>
+      <span id="bk-msg" class="msg"></span>
+    </div>
+    <div class="toolbar">
+      <button id="rs-restore" class="danger">恢复设备默认设置…</button>
+      <span id="rs-msg" class="msg"></span>
+    </div>
+    <h3 style="margin-top:18px">配置预设库</h3>
+    <div class="toolbar">
+      <input id="pf-name" placeholder="预设名称（如 游戏A）" maxlength="40">
+      <button id="pf-save">保存当前设置为预设</button>
+      <span id="pf-msg" class="msg"></span>
+    </div>
+    <div id="pf-list"></div>
+    <h3 style="margin-top:18px">官方内置配置</h3>
+    <div class="toolbar">
+      <select id="bp-select"></select>
+      <button id="bp-apply">应用内置配置</button>
+      <span id="bp-msg" class="msg"></span>
+    </div>
+    <h3 style="margin-top:18px">自动模式（前台应用 → 预设）</h3>
+    <div class="toolbar">
+      <label><input id="auto-enabled" type="checkbox"> 启用自动模式</label>
+      <span id="auto-front" class="meta">—</span>
+      <select id="auto-preset"></select>
+      <button id="auto-bind">绑定前台应用</button>
+      <span id="auto-msg" class="msg"></span>
+    </div>
+    <div id="auto-list"></div>
+  </section>
+
+  <section class="tab" id="tab-pressure">
+    <div class="toolbar">
+      <button id="ps-toggle">开始压感监控</button>
+      <label><input id="ps-light" type="checkbox"> 压感灯效</label>
+      <select id="ps-light-key"></select>
+      <span class="note">所选键压力 0–100% → 蓝→红 逐灯</span>
+      <span id="ps-meta" class="meta">未开始</span>
+      <span class="note">KeyData 流，10 ms 间隔（约 100 Hz）。读数 0–100%，空载时可能有个别键显示 0%。</span>
+    </div>
+    <div id="ps-grid" class="pgrid"></div>
+    <h3 style="margin-top:18px">原始传感器 ADC（10×12，12-bit）</h3>
+    <div class="toolbar">
+      <button id="vib-test">震动测试 100ms</button>
+      <span id="vib-msg" class="msg"></span>
+            <button id="adc-refresh">读取一次 ADC 快照</button>
+      <span id="adc-meta" class="meta">未读取</span>
+    </div>
+    <div id="adc-grid" class="adcgrid"></div>
+  </section>
+
+  <section class="tab" id="tab-thresholds">
+    <div class="toolbar">
+      <input id="th-search" placeholder="搜索按键（Esc / A / Enter…）">
+      <button id="th-reload">重新读取</button>
+      <span id="th-meta" class="meta"></span>
+      <label>模式 <select id="th-mode"><option value="0">Normal 常规</option><option value="1">Berserk 狂暴</option></select></label>
+      <button id="th-mode-apply">切换模式</button>
+      <label>全键阈值 <input id="th-all" type="number" min="11" max="100" value="20"></label>
+      <button id="th-all-apply">批量应用</button>
+    </div>
+    <div id="th-msg" class="msg"></div>
+    <div class="tablewrap"><table id="th-table">
+      <thead><tr><th>按键</th><th>HID code</th><th>传感器</th><th>按下阈值</th><th>抬起</th><th>修改 (11–100)</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section class="tab" id="tab-light">
+    <div class="cards">
+      <div class="card"><div class="label">模式</div><div id="li-mode" class="big">—</div></div>
+      <div class="card"><div class="label">亮度</div><div id="li-br" class="big">—</div></div>
+      <div class="card"><div class="label">颜色</div><div id="li-rgb" class="big">—</div></div>
+      <div class="card"><div class="label">Owner</div><div id="li-owner" class="big">—</div></div>
+    </div>
+    <table class="kv">
+      <tr><th>Profile</th><td id="li-profile">—</td></tr>
+      <tr><th>能力</th><td id="li-cap">—</td></tr>
+    </table>
+    <div class="lightctl">
+      <button id="light-off" class="danger">关闭背光</button>
+      <button id="light-on">开启背光（Static）</button>
+      <label>效果 <select id="light-mode">
+        <option value="0">0 OFF</option>
+        <option value="1">1 STATIC 静态</option>
+        <option value="2">2 BREATHING 呼吸</option>
+        <option value="3">3 NEON 霓虹</option>
+        <option value="4">4 WAVE 波浪</option>
+        <option value="5">5 RIPPLE 波纹</option>
+        <option value="6">6 RAIN 雨滴</option>
+        <option value="7">7 SNAKE 蛇形</option>
+        <option value="8">8 FOLLOW 跟随</option>
+        <option value="9">9 FORCE 压力</option>
+        <option value="10">10 LASER 激光</option>
+        <option value="11">11 LINEAR_WAVE 线性波</option>
+        <option value="12">12 CUSTOM 自定义</option>
+        <option value="13">13 MUSIC 音乐</option>
+      </select></label>
+      <label>亮度 <input id="light-br" type="range" min="0" max="255" value="51"><span id="light-brval">51</span></label>
+      <label>速度 <input id="light-speed" type="number" min="0" max="255" value="20"></label>
+      <input id="light-color" type="color" value="#ffffff">
+      <button id="light-apply">应用所选模式 / 亮度 / 颜色</button>
+    </div>
+    <div id="li-msg" class="msg"></div>
+    <h3 style="margin-top:18px">逐灯自定义颜色（13 LED）</h3>
+    <div class="toolbar">
+      <span id="lf-colors"></span>
+      <button id="lf-apply">应用逐灯颜色</button>
+      <span id="lf-msg" class="msg"></span>
+    </div>
+    <p class="note">这台键盘只有 13 颗装饰背光（KeyRgbCount=0），官方驱动里对应的就是「装饰背光」。</p>
+  </section>
+
+  <section class="tab" id="tab-rapid">
+    <h2>快速触发 (Rapid Trigger / S-RT)</h2>
+    <p class="note">给一个按键设置快速触发：单区域覆盖 0–100%，Δ按下 / Δ抬起 1–50，阈值 11–100。
+    应用时官方同款流程：ProfileApply protection (ForceCancel) → Reset Profile → 每个键一条 SET Profile → SRT 阈值 patch → protection off → 读回验证。</p>
+    <div class="cards">
+      <div class="card"><div class="label">当前 profile</div><div id="rt-prof" class="big">—</div></div>
+      <div class="card"><div class="label">快速触发键数</div><div id="rt-count" class="big">—</div></div>
+    </div>
+    <div class="toolbar">
+      <select id="rt-key"></select>
+      <label>阈值 <input id="rt-threshold" type="number" min="11" max="100" value="20"></label>
+      <label>Δ按下 <input id="rt-ddown" type="number" min="1" max="50" value="5"></label>
+      <label>Δ抬起 <input id="rt-dup" type="number" min="1" max="50" value="5"></label>
+      <button id="rt-add" class="primary">设为快速触发</button>
+      <button id="rt-clear" class="danger">清空快速触发</button>
+      <button id="rt-reload">刷新</button>
+    </div>
+    <div id="rt-msg" class="msg"></div>
+    <div class="tablewrap"><table id="rt-table">
+      <thead><tr><th>按键</th><th>HID code</th><th>阈值</th><th>Δ按下</th><th>Δ抬起</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+
+  <section class="tab" id="tab-actions">
+    <h2>压力动作 / 压力分区（KeyMacro 自定义按键）</h2>
+    <p class="note">给一个源键配置两段压力分区：0→分割点 输出低压力键，分割点→100% 输出高压力键。
+    走官方 profile 写入流程（protection →重置→ SET Profile→验证）。<b>✅ 已支持多个 union：每个源键一条 union；可用 / 清除、可与快速触发混用。验证用 ProfileMemory block 计数（GetProfile 只回第一条 union 是固件行为）。</b></p>
+    <div class="toolbar">
+      <label>类型 <select id="ac-type">
+        <option value="keymacro">KeyMacro 两段压力分区</option>
+        <option value="toggle">Pressure Toggle 压力自锁</option>
+        <option value="analog">Analog 模拟输入 (手柄轴)</option>
+        <option value="gamepad">Gamepad 手柄按钮</option>
+        <option value="release">抬起触发 (松开时敲目标键)</option>
+        <option value="case">手机式大小写 (轻按小写 / 重按大写)</option>
+        <option value="case_release">手机式大小写 · 抬起触发版</option>
+        <option value="sequence">宏序列 (连招 / 连发)</option>
+        <option value="media">媒体键 (音量/播放)</option>
+        <option value="mouse">鼠标键 (左/右/中键)</option>
+      </select></label>
+      <label>手柄按钮 <select id="ac-gp">
+        <option value="4278255617">A</option>
+        <option value="4278255618">B</option>
+        <option value="4278255619">X</option>
+        <option value="4278255620">Y</option>
+        <option value="4278255621">LB</option>
+        <option value="4278255622">RB</option>
+        <option value="4278255623">Back</option>
+        <option value="4278255624">Start</option>
+        <option value="4278255625">L3 左摇杆按</option>
+        <option value="4278255626">R3 右摇杆按</option>
+        <option value="4278255627">Guide</option>
+        <option value="4278255680">DPAD 上</option>
+        <option value="4278255681">DPAD 右</option>
+        <option value="4278255682">DPAD 下</option>
+        <option value="4278255683">DPAD 左</option>
+      </select></label>
+      <label>轴 <select id="ac-axis">
+        <option value="4278255664">GAMEPAD_X</option>
+        <option value="4278255665">GAMEPAD_Y</option>
+        <option value="4278255666">GAMEPAD_Z</option>
+        <option value="4278255667">GAMEPAD_RX</option>
+        <option value="4278255668">GAMEPAD_RY</option>
+        <option value="4278255669">GAMEPAD_RZ</option>
+      </select></label>
+      <label>方向 <select id="ac-dir"><option value="1">+ 正向</option><option value="0">− 反向</option></select></label>
+      <label>稳定延迟 ms <input id="ac-settle" type="number" min="0" max="5000" value="0"></label>
+      <label><input id="ac-excl" type="checkbox"> 独占执行</label>
+      <label><input id="ac-vib" type="checkbox"> 震动反馈</label>
+      <label>抬起输出 <select id="ac-release-out"></select></label>
+      <label>媒体键 <select id="ac-media">
+        <option value="786665">音量 +</option>
+        <option value="786666">音量 -</option>
+        <option value="786658">静音</option>
+        <option value="786637">播放/暂停</option>
+        <option value="786614">上一首</option>
+        <option value="786613">下一首</option>
+      </select></label>
+      <label>鼠标键 <select id="ac-mouse">
+        <option value="4278321153">左键</option>
+        <option value="4278321154">右键</option>
+        <option value="4278321155">中键</option>
+      </select></label>
+      <label>序列 <input id="ac-seq" placeholder="A 30 B 30 C  (数字=等待ms)" style="width:200px"></label>
+      <label>源键 <select id="ac-key"></select></label>
+      <label>分割/锁定 % <input id="ac-split" type="number" min="11" max="100" value="50"></label>
+      <label>低压力输出 <select id="ac-low"></select></label>
+      <label>高压力输出 <select id="ac-high"></select></label>
+      <button id="ac-gp-default">手柄默认映射</button>
+      <button id="ac-case-batch">批量手机大小写 (A–N 14字母)</button>
+      <button id="ac-case-half">半区版大小写 (26字母·实验)</button>
+      <button id="ac-apply" class="primary">设为两段压力动作</button>
+      <button id="ac-clear" class="danger">清空整个 profile</button>
+      <button id="ac-reload">刷新</button>
+    </div>
+    <div id="ac-msg" class="msg"></div>
+    <div id="ac-list"></div>
+  </section>
+
+  <section class="tab" id="tab-socd">
+    <h2>SOCD（同时按两个方向键的冲突处理）</h2>
+    <p class="note">选一对按键，设置策略。设备支持首次 SET 创建 pair；之前 GET 会回 pair not found。
+    Last Win=后按优先，First Win=先按优先，Neutral=中和，Max Priority=优先键优先。</p>
+    <div class="toolbar">
+      <label>主键 <select id="socd-primary"></select></label>
+      <label>副键 <select id="socd-secondary"></select></label>
+      <label>策略 <select id="socd-strategy">
+        <option value="0">Off (关闭)</option>
+        <option value="1">Last Win (后按优先)</option>
+        <option value="2">First Win (先按优先)</option>
+        <option value="3">Neutral (中和)</option>
+        <option value="4">Max Priority (优先键)</option>
+      </select></label>
+      <label><input type="checkbox" id="socd-enabled"> 启用</label>
+      <button id="socd-read">读取</button>
+      <button id="socd-apply" class="primary">应用 SOCD</button>
+    </div>
+    <div id="socd-msg" class="msg"></div>
+    <pre id="socd-state" class="jsonbox"></pre>
+  </section>
+
+  <section class="tab" id="tab-calib">
+    <h2>零点校准（ADC baseline）</h2>
+    <p>采集全部传感器的静置 ADC 基线，把校准表里 weight=0 的零点写回设备，并自动读回验证。</p>
+    <ul class="note">
+      <li><b>校准期间请勿按键、不要移动或敲击键盘</b>（约 10 秒：1.5s 稳定窗 + 2.5s 采样 + 写入/回读）。</li>
+      <li>不稳定 / 被按下的键会被跳过，可部分成功；若全部不稳定则不会写入。</li>
+    </ul>
+    <button id="calib-start" class="primary">开始零点校准（约10秒）</button>
+    <div id="calib-msg" class="msg"></div>
+    <pre id="calib-result" class="jsonbox"></pre>
+  </section>
+
+    <section class="tab" id="tab-library">
+    <h2>动作库（官方内置动作）</h2>
+    <p class="note">来自官方 DefaultActions.json 的只读列表（94 个动作；macros / gamepad / game / mouse / system）。</p>
+    <div class="toolbar">
+      <input id="lib-search" placeholder="搜索动作名称或分类…">
+      <span id="lib-meta" class="meta">—</span>
+    </div>
+    <div id="lib-list"></div>
+  </section>
+
+<section class="tab" id="tab-about">
+    <h2>对照官方驱动的功能</h2>
+    <table class="feat">
+      <thead><tr><th>官方功能</th><th>状态</th><th>说明</th></tr></thead>
+      <tbody>
+      <tr><td>设备识别 / 握手 / 状态</td><td class="ok">✅ 已实现</td><td>Force95、固件版本、序列号、心跳状态</td></tr>
+      <tr><td>实时压力</td><td class="ok">✅ 已实现</td><td>KeyData 100Hz，0–100% 每键压力</td></tr>
+      <tr><td>压力阈值</td><td class="ok">✅ 已实现</td><td>95 键逐键设置 (11–100)，读回验证</td></tr>
+      <tr><td>批量阈值 / 预设</td><td class="ok">✅ 已实现</td><td>全 95 键统一阈值一次 SET（Normal 20 / Berserk 11），读回验证</td></tr>
+      <tr><td>常规 / 狂暴 阈值模式</td><td class="ok">✅ 已实现</td><td>per-mode 阈值预设：切模式自动保存/恢复两张阈值表</td></tr>
+      <tr><td>设置备份 / 恢复</td><td class="ok">✅ 已实现</td><td>keyconfig+校准+profile+灯光 → JSON；导入读回验证</td></tr>
+      <tr><td>配置预设库</td><td class="ok">✅ 已实现</td><td>命名保存/载入/删除整机设置（web 总览）</td></tr>
+      <tr><td>官方内置配置</td><td class="ok">✅ 已实现</td><td>7 个 DefaultProfiles（含 SRT/SOCD）一键应用；cost 2616 修正</td></tr>
+      <tr><td>自动模式（前台应用→预设）</td><td class="ok">✅ 已实现</td><td>frontapp + AutoAppWatcher 稳定1s → load_profile；web 绑定</td></tr>
+      <tr><td>手柄模式（键盘→手柄按钮）</td><td class="ok">✅ 已实现</td><td>15 按钮 + 摇杆轴；默认映射 12 键（WASD/JKLI/QE/Enter/Esc）</td></tr>
+      <tr><td>恢复设备默认设置</td><td class="ok">✅ 已实现</td><td>RestoreSettings → 重启重枚举 → baseline → NORMAL 全流程实测</td></tr>
+      <tr><td>装饰背光</td><td class="ok">✅ 已实现</td><td>开关 / 亮度 / 颜色 / 模式(BREATHING/WAVE 实测) / Store 持久化</td></tr>
+      <tr><td>逐灯自定义颜色</td><td class="ok">✅ 已实现</td><td>LampArrayFrame 45 + Owner lease；读回 LastFrameId</td></tr>
+      <tr><td>原始 ADC 传感器</td><td class="ok">✅ 已实现</td><td>10×12 ADC 矩阵 UI（/api/sensor，min/max/mean，flags）</td></tr>
+      <tr><td>零点校准</td><td class="ok">✅ 已实现</td><td>稳定窗+采样→median 零点→写表→回读验证</td></tr>
+      <tr><td>快速触发 / S-RT</td><td class="ok">✅ 已实现</td><td>单键 0–100% 全区 + Δdown/Δup + S-RT 阈值，读回验证</td></tr>
+      <tr><td>压力分区（轻按/重按动作）</td><td class="ok">✅ 已实现：多 union</td><td>KeyMacro 两段分区；多键并行 + 与 RT 混用（memory block 验证）</td></tr>
+      <tr><td>压力自锁 (Pressure Toggle)</td><td class="ok">✅ 已实现（单 union 内）</td><td>Esc lock 50% 读回正确；与 KeyMacro 二选一</td></tr>
+      <tr><td>模拟输入 (AnalogMacro)</td><td class="ok">✅ 已实现（单 union）</td><td>Esc→GAMEPAD_Y + 读回正确；设/移除后 USB 会重枚举</td></tr>
+      <tr><td>压力区间高级选项</td><td class="ok">✅ 已实现</td><td>稳定延迟 0–5000ms / 独占执行 / 震动反馈 读回验证</td></tr>
+      <tr><td>ProfileMemory / 限制校验</td><td class="ok">✅ 已实现</td><td>union≤30、zone≤90、每键≤3、macro≤40；used/free 显示</td></tr>
+      <tr><td>震动测试 (MotorControl)</td><td class="ok">✅ 已实现</td><td>只支持 SET；100ms / Duty30 / Freq100，web 按钮</td></tr>
+      <tr><td>设备能力 (16-21)</td><td class="ok">✅ 已实现</td><td>HID 支持 keyboard/mouse/gamepad；scan/input raw</td></tr>
+      <tr><td>宏录制 / 回放</td><td class="warn">✗ 固件限制</td><td>FW 1.0.9 只接受 1+1 event 的 KeyMacro；多步宏 readback 被拒</td></tr>
+      <tr><td>SOCD</td><td class="ok">✅ 已实现</td><td>按键对 + Strategy(LastWin/FirstWin/Neutral/MaxPriority) + Enabled，SET→GET 读回验证</td></tr>
+      <tr><td>游戏自动配置 / 社区 / AI 教练</td><td class="no">—</td><td>未实现</td></tr>
+      <tr><td>固件升级 (CFU HID)</td><td class="no">—</td><td>未实现（高风险）</td></tr>
+      </tbody>
+    </table>
+    <p class="note">官方 Windows 驱动功能很多；这个网页驱动目前是 v1，聚焦：设备信息、压感、阈值、背光。协议笔记见项目 README。</p>
+  </section>
+</main>
+<footer>NML Force 95 macOS driver · 本地服务 <span id="foot-url"></span> · 非官方工具</footer>
+<script src="/app.js"></script>
+</body>
+</html>
