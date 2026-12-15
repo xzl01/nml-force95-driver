@@ -262,6 +262,21 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 
   <section class="card">
     <div class="cardhead">
+      <div><div class="kicker">RELEASE OUTPUT</div><h2>抬起输出（轻按=原键 / 重按=Shift+原键）</h2></div>
+      <div class="ctlrow">
+        <button class="btn small" id="btn-co-set" disabled>应用</button>
+        <button class="btn small" id="btn-co-clear" disabled>清除</button>
+      </div>
+    </div>
+    <div class="formrow">
+      <label>键 <select id="co-key"></select></label>
+      <label>分割% <input id="co-split" type="number" min="11" max="99" value="50"></label>
+    </div>
+    <div id="co-meta" class="tiny">—</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
       <div><div class="kicker">KEYDATA STREAM</div><h2>实时压感 <span id="live-meta" class="tiny"></span></h2></div>
       <button class="btn" id="btn-mon" disabled>开始压感监控</button>
     </div>
@@ -272,7 +287,7 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, fBytes, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion, buildKeymacroZonesUnion, buildAnalogUnion, buildGamepadUnion, describeUnion } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, fBytes, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion, buildKeymacroZonesUnion, buildAnalogUnion, buildGamepadUnion, describeUnion, buildCaseReleaseUnion } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
@@ -297,7 +312,7 @@ function setStatus(t, cls) {
 }
 
 function connected(on) {
-  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set','btn-kbmode','btn-ac-read','btn-ac-set','btn-ac-clear']) $(id).disabled = !on;
+  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set','btn-kbmode','btn-ac-read','btn-ac-set','btn-ac-clear','btn-co-set','btn-co-clear']) $(id).disabled = !on;
 }
 
 function showInfo(info) {
@@ -342,7 +357,7 @@ $('btn-disconnect').onclick = async () => {
 let LAST_KEYS = null;
 
 function fillKeySelects(keys) {
-  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority', 'rt-key', 'ac-key', 'ac-low', 'ac-high']) {
+  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority', 'rt-key', 'ac-key', 'ac-low', 'ac-high', 'co-key']) {
     const sel = $(id); if (!sel) continue;
     const cur = sel.value;
     sel.textContent = '';
@@ -781,6 +796,32 @@ $('btn-ac-clear').onclick = async () => {
   } catch (e) { $('ac-meta').textContent = '清除失败: ' + e.message; }
 };
 
+$('btn-co-set').onclick = async () => {
+  try {
+    const code = Number($('co-key').value), sp = Number($('co-split').value);
+    if (!(sp >= 11 && sp <= 99)) { $('co-meta').textContent = '分割需 11–99'; return; }
+    const u = buildCaseReleaseUnion(code, code, sp / 100);
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const cfg = gb(decodeFields(await tr.request(8)), 8);
+    const unions = await effectiveUnions(pf);
+    const out = unions.filter(x => unionKeyOf(x) !== code).concat([u]);
+    const kc = parseKeyConfig(cfg); const thOf = {};
+    for (const k of kc.keys) thOf[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+    const srt = {};
+    for (const x of out) { const ri = unionRtInfo(x); if (ri) { const t = thOf[ri.key]; if (t !== null && t !== undefined) srt[ri.key] = t; } }
+    const r = await commitUnions(out, srt);
+    $('co-meta').textContent = r.ok ? '✓ 已应用抬起输出 · ' + label(code) + ' 低区=' + label(code) + ' 高区=Shift+' + label(code) : ('✗ ' + r.error);
+  } catch (e) { $('co-meta').textContent = '设置失败: ' + e.message; }
+};
+$('btn-co-clear').onclick = async () => {
+  try {
+    const code = Number($('co-key').value);
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const unions = await effectiveUnions(pf);
+    const r = await commitUnions(unions.filter(x => unionKeyOf(x) !== code), {});
+    $('co-meta').textContent = r.ok ? '✓ 已清除该键 union' : ('✗ ' + r.error);
+  } catch (e) { $('co-meta').textContent = '清除失败: ' + e.message; }
+};
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
 </script>
 </body>

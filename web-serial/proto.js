@@ -240,6 +240,20 @@ export function describeUnion(u) {
   return k + ': ?';
 }
 
+export function buildCaseReleaseUnion(key, code, split = 0.5) {
+  const be = (c, st) => fBytes(2, concat(fBytes(1, new Uint8Array(0)), fVarint(2, c), st ? fVarint(3, 1) : new Uint8Array(0)));
+  const loE = fBytes(5, be(code, false));
+  const loX = concat(fBytes(6, be(code, true)), fBytes(6, be(code, false)));
+  const hiE = fBytes(5, be(code, false));
+  const hiX = concat(fBytes(6, be(458977, true)), fBytes(6, be(code, true)), fBytes(6, be(code, false)), fBytes(6, be(458977, false)));
+  const a1 = concat(fVarint(1, 13200 + (key & 0xffff) * 10), fBytes(3, concat(loE, loX)));
+  const a2 = concat(fVarint(1, 13201 + (key & 0xffff) * 10), fBytes(3, concat(hiE, hiX)));
+  const db = v => { const b = new Uint8Array(8); new DataView(b.buffer).setFloat64(0, v, true); return b; };
+  const z1 = concat(emitVarint(1 * 8 + 1), db(0), emitVarint(2 * 8 + 1), db(split), fBytes(4, a1), fVarint(5, 1));
+  const z2 = concat(emitVarint(1 * 8 + 1), db(split), emitVarint(2 * 8 + 1), db(1), fBytes(4, a2), fVarint(5, 1));
+  return concat(fBytes(2, z1), fBytes(2, z2), fVarint(4, key));
+}
+
 export class Transport {
   constructor() {
     this.port = null; this.reader = null; this.writer = null;
