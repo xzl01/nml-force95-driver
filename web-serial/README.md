@@ -45,7 +45,11 @@ python3 -m http.server 8000     # 只是静态文件服务器，不做任何串�
 
 ## 已实现 / 未实现
 
-已实现（已用真机样本对照验证 JS 解码）：
-连接 → 握手 → 设备信息 (name/fw/serial) → 读 KeyConfiguration 阈值表 → 开始/停止 KeyData 压力流（20ms）
+已实现：
+- 连接 → 握手 → 设备信息 (name / fw / revision / protocol / serial)
+- 阈值：读 KeyConfiguration 表 + 行内修改（写 field8 → 1200ms 后读回验证）
+- 灯光：读 field48；写 field44（mode 0–13 / brightness / rgb / speed）；可选 Store(49) 后读回；关灯
+- SOCD：field42 get/set（primary/secondary/strategy/enabled/priority）
+- KeyData 实时压感（20ms）
 
-还没搬：设阈值、灯光、压力动作、RT、SOCD、备份等。
+还没搬：压力动作（KeyMacro / Analog）、快速触发 RT、零点校准、备份/恢复、官方内置配置等。

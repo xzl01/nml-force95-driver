@@ -97,6 +97,39 @@ export function parseKeyData(kd) {
   return out;
 }
 
+export function encodeFields(fields) {
+  const parts = [];
+  for (const [fn, wt, val] of fields) {
+    if (wt === 0) parts.push(fVarint(fn, val));
+    else if (wt === 2) parts.push(fBytes(fn, val));
+    else if (wt === 5) { const b = new Uint8Array(4); new DataView(b.buffer).setUint32(0, val, true); parts.push(concat(emitVarint(fn * 8 + 5), b)); }
+    else if (wt === 1) { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(val), true); parts.push(concat(emitVarint(fn * 8 + 1), b)); }
+    else throw new Error('encode wt ' + wt);
+  }
+  return concat(...parts);
+}
+
+// Light: PT field 48 -> field 6 = KeyboardLampArrayProfile
+export function parseLight(payload) {
+  const sf = decodeFields(payload);
+  const pf = decodeFields(gb(sf, 6) || new Uint8Array(0));
+  return { owner: gv(sf, 1), name: TD.decode(gb(pf, 1) || new Uint8Array(0)),
+           id: gv(pf, 2), mode: gv(pf, 3), rgb: gv(pf, 4), speed: gv(pf, 5),
+           brightness: gv(pf, 6), effect_param: gv(pf, 8) };
+}
+
+export function lightProfileBody(st, mode, brightness, rgb, speed) {
+  let b = new Uint8Array(0);
+  if (st.name) b = concat(b, fBytes(1, new TextEncoder().encode(st.name)));
+  b = concat(b, fVarint(2, st.id || 1), fVarint(3, mode), fVarint(4, rgb & 0xffffff));
+  const sp = (speed === undefined || speed === null) ? st.speed : speed;
+  if (sp !== undefined && sp !== null) b = concat(b, fVarint(5, sp));
+  b = concat(b, fVarint(6, brightness));
+  if (st.effect_param) b = concat(b, fVarint(8, st.effect_param));
+  b = concat(b, fBytes(7, concat(fVarint(1, 1), fVarint(2, 1))));
+  return b;
+}
+
 export class Transport {
   constructor() {
     this.port = null; this.reader = null; this.writer = null;

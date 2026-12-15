@@ -78,6 +78,13 @@ tbody tr:hover{background:rgba(46,230,182,.05)}
 .lvbar>i{display:block;height:100%;background:linear-gradient(90deg,#2ee6b6,#5f9bff);border-radius:99px;transition:width .08s linear}
 .lvval{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);width:32px;text-align:right}
 .footnote{color:var(--muted);font-size:12px;line-height:1.7;margin-top:22px}
+.formrow{display:flex;flex-wrap:wrap;gap:12px 16px;align-items:center;margin-bottom:10px}
+.formrow label{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:8px}
+select,input[type=number]{background:#0c141f;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px}
+input[type=color]{width:40px;height:30px;padding:0;border:1px solid var(--line);background:transparent;border-radius:6px}
+input[type=range]{width:150px;accent-color:#2ee6b6}
+.ctlrow{display:flex;gap:8px;flex-wrap:wrap}
+.btn.small{padding:6px 12px;font-size:12px;font-weight:500}
 @media(max-width:700px){.wrap{padding:22px 14px 40px}.top{align-items:flex-start;flex-direction:column}.status{max-width:100%}h1{font-size:22px}}
 </style>
 </head>
@@ -121,17 +128,75 @@ tbody tr:hover{background:rgba(46,230,182,.05)}
 
   <section class="card">
     <div class="cardhead">
+      <div><div class="kicker">LIGHTING</div><h2>灯光</h2></div>
+      <div class="ctlrow">
+        <button class="btn small" id="btn-light-read" disabled>读取灯光</button>
+        <button class="btn small" id="btn-light-set" disabled>应用</button>
+        <button class="btn small" id="btn-light-off" disabled>关灯</button>
+      </div>
+    </div>
+    <div class="formrow">
+      <label>效果 <select id="light-mode">
+        <option value="0">0 OFF</option>
+        <option value="1">1 STATIC</option>
+        <option value="2">2 BREATHING</option>
+        <option value="3">3 NEON</option>
+        <option value="4">4 WAVE</option>
+        <option value="5">5 RIPPLE</option>
+        <option value="6">6 RAIN</option>
+        <option value="7">7 SNAKE</option>
+        <option value="8">8 FOLLOW</option>
+        <option value="9">9 FORCE</option>
+        <option value="10">10 LASER</option>
+        <option value="11">11 LINEAR_WAVE</option>
+        <option value="12">12 CUSTOM</option>
+        <option value="13">13 MUSIC</option>
+      </select></label>
+      <label>亮度 <input id="light-bright" type="range" min="0" max="255" value="51"> <span id="light-brightval" class="mono">51</span></label>
+      <label>颜色 <input id="light-color" type="color" value="#ffffff"></label>
+      <label>速度 <input id="light-speed" type="number" min="0" max="255" value="20"></label>
+      <label><input id="light-store" type="checkbox" checked> Store</label>
+    </div>
+    <div id="light-meta" class="tiny">—</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
+      <div><div class="kicker">SOCD</div><h2>SOCD（A/D 冲突）</h2></div>
+      <div class="ctlrow">
+        <button class="btn small" id="btn-socd-read" disabled>读取</button>
+        <button class="btn small" id="btn-socd-set" disabled>应用</button>
+      </div>
+    </div>
+    <div class="formrow">
+      <label>主键 <select id="socd-primary"></select></label>
+      <label>副键 <select id="socd-secondary"></select></label>
+      <label>策略 <select id="socd-strategy">
+        <option value="0">0 Off</option>
+        <option value="1">1 Last Win</option>
+        <option value="2">2 First Win</option>
+        <option value="3">3 Neutral</option>
+        <option value="4">4 Max Priority</option>
+      </select></label>
+      <label><input id="socd-enabled" type="checkbox"> 启用</label>
+      <label>优先级 <select id="socd-priority"></select></label>
+    </div>
+    <div id="socd-meta" class="tiny">—</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
       <div><div class="kicker">KEYDATA STREAM</div><h2>实时压感 <span id="live-meta" class="tiny"></span></h2></div>
       <button class="btn" id="btn-mon" disabled>开始压感监控</button>
     </div>
     <div id="live" class="live"><div class="placeholder">— 等待按压 —</div></div>
   </section>
 
-  <p class="footnote">最小版 Web Serial 移植：连接 / 握手 / 设备信息 / 读阈值 / 实时 KeyData。灯光、压力动作、RT、SOCD 等还没搬过来。<br>本页只做浏览器与串口之间的本地通信，不上传任何数据。</p>
+  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、快速触发（RT）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
@@ -156,9 +221,7 @@ function setStatus(t, cls) {
 }
 
 function connected(on) {
-  $('btn-disconnect').disabled = !on;
-  $('btn-th').disabled = !on;
-  $('btn-mon').disabled = !on;
+  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set']) $(id).disabled = !on;
 }
 
 function showInfo(info) {
@@ -200,7 +263,57 @@ $('btn-disconnect').onclick = async () => {
   setStatus('已断开');
 };
 
-$('btn-th').onclick = async () => {
+let LAST_KEYS = null;
+
+function fillKeySelects(keys) {
+  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority']) {
+    const sel = $(id); if (!sel) continue;
+    const cur = sel.value;
+    sel.textContent = '';
+    for (const k of keys) {
+      const o = document.createElement('option');
+      o.value = String(k.code);
+      o.textContent = label(k.code) + ' · 0x' + k.code.toString(16).toUpperCase();
+      sel.appendChild(o);
+    }
+    if (cur) sel.value = cur;
+    else if (id === 'socd-primary') sel.value = '458756';
+    else if (id === 'socd-secondary') sel.value = '458759';
+    else if (keys.length) sel.value = String(keys[0].code);
+  }
+}
+
+async function setThreshold(code, value) {
+  if (!tr) return;
+  if (!Number.isFinite(value) || value < 11 || value > 100) { $('th-meta').textContent = '阈值需 11–100'; return; }
+  try {
+    const resp = await tr.request(8);
+    const cfg = gb(decodeFields(resp), 8);
+    const f = decodeFields(cfg);
+    const out = []; let hit = false;
+    for (const [fn, wt, val] of f) {
+      if (fn === 1 && wt === 2) {
+        const ef = decodeFields(val);
+        if (gv(ef, 1) === code) {
+          out.push([fn, wt, encodeFields(ef.map(x => x[0] === 5 ? [x[0], x[1], value * 100] : x))]);
+          hit = true; continue;
+        }
+      }
+      out.push([fn, wt, val]);
+    }
+    if (!hit) throw new Error('key not found');
+    await tr.message(1, 8, encodeFields(out));
+    await sleep(1200);
+    const r2 = await tr.request(8);
+    const kc2 = parseKeyConfig(gb(decodeFields(r2), 8));
+    const k2 = kc2.keys.find(k => k.code === code);
+    const ok = !!k2 && k2.down === value * 100;
+    await readThresholds();
+    $('th-meta').textContent = (ok ? '✓ ' : '✗ ') + label(code) + ' → ' + value + ' (readback ' + (k2 ? String(k2.down) : '?') + ')';
+  } catch (e) { $('th-meta').textContent = '设置失败: ' + e.message; }
+}
+
+async function readThresholds() {
   if (!tr) return;
   try {
     const resp = await tr.request(8);
@@ -211,13 +324,99 @@ $('btn-th').onclick = async () => {
       const row = document.createElement('tr');
       const td = (t, cls) => { const c = document.createElement('td'); c.textContent = t; if (cls) c.className = cls; row.appendChild(c); };
       td(label(k.code), 'klabel'); td('0x' + k.code.toString(16).toUpperCase().padStart(8, '0'), 'mono');
-      td(k.down === null ? '—' : String(Math.floor(k.down / 100)), 'mono');
+      const c = document.createElement('td');
+      const inp = document.createElement('input');
+      inp.type = 'number'; inp.min = '11'; inp.max = '100'; inp.style.width = '68px';
+      inp.value = k.down === null ? '20' : String(Math.floor(k.down / 100));
+      const b = document.createElement('button'); b.className = 'btn small'; b.textContent = '设置';
+      b.onclick = () => setThreshold(k.code, Number(inp.value));
+      c.appendChild(inp); c.appendChild(b); row.appendChild(c);
       td(k.up === null ? '—' : String(k.up), 'mono');
       tb.appendChild(row);
     }
     const m = $('th-meta'); m.textContent = kc.name + ' · v' + kc.version.join('.') + ' · mode ' + kc.mode + ' · ' + kc.keys.length + ' keys';
     m.className = 'tiny';
+    LAST_KEYS = kc.keys; fillKeySelects(kc.keys);
   } catch (e) { $('th-meta').textContent = '读取失败: ' + e.message; }
+}
+
+$('btn-th').onclick = readThresholds;
+
+let LIGHT = null;
+const LMODES = ['OFF','STATIC','BREATHING','NEON','WAVE','RIPPLE','RAIN','SNAKE','FOLLOW','FORCE','LASER','LINEAR_WAVE','CUSTOM','MUSIC'];
+function rgbToHex(v) { return '#' + (v & 0xffffff).toString(16).padStart(6, '0'); }
+function hexToRgb(s) { return parseInt(String(s).replace('#', ''), 16) & 0xffffff; }
+
+async function readLight() {
+  if (!tr) return;
+  const st = parseLight(await tr.request(48));
+  LIGHT = st;
+  $('light-mode').value = String(st.mode);
+  $('light-bright').value = String(st.brightness);
+  $('light-brightval').textContent = String(st.brightness);
+  $('light-color').value = rgbToHex(st.rgb);
+  $('light-speed').value = String(st.speed);
+  $('light-meta').textContent = 'mode ' + st.mode + ' ' + (LMODES[st.mode] || '') + ' · brightness ' + st.brightness + ' · rgb ' + rgbToHex(st.rgb) + ' · speed ' + st.speed;
+}
+
+async function applyLight(mode, br, rgb, speed) {
+  if (!tr) return;
+  if (!LIGHT) await readLight();
+  const st = LIGHT || {};
+  await tr.message(1, 44, lightProfileBody(st, mode, br, rgb, speed));
+  await sleep(150);
+  let s2 = parseLight(await tr.request(48));
+  if ($('light-store').checked) {
+    await tr.message(1, 49, concat(fVarint(1, 1), fVarint(2, st.id || 1)));
+    await sleep(600);
+    s2 = parseLight(await tr.request(48));
+  }
+  LIGHT = s2;
+  $('light-mode').value = String(s2.mode);
+  $('light-bright').value = String(s2.brightness);
+  $('light-brightval').textContent = String(s2.brightness);
+  $('light-color').value = rgbToHex(s2.rgb);
+  $('light-speed').value = String(s2.speed);
+  const ok = s2.mode === mode && (mode === 0 || s2.brightness === br);
+  $('light-meta').textContent = (ok ? '✓ ' : '✗ ') + 'mode ' + s2.mode + ' ' + (LMODES[s2.mode] || '') + ' · brightness ' + s2.brightness + ' · speed ' + s2.speed;
+}
+
+$('light-bright').addEventListener('input', e => { $('light-brightval').textContent = e.target.value; });
+$('btn-light-read').onclick = () => readLight().catch(e => $('light-meta').textContent = '读取失败: ' + e.message);
+$('btn-light-set').onclick = () => applyLight(Number($('light-mode').value), Number($('light-bright').value), hexToRgb($('light-color').value), Number($('light-speed').value)).catch(e => $('light-meta').textContent = '应用失败: ' + e.message);
+$('btn-light-off').onclick = () => applyLight(0, 0, LIGHT ? LIGHT.rgb : 0xffffff, LIGHT ? LIGHT.speed : 20).catch(e => $('light-meta').textContent = '关灯失败: ' + e.message);
+
+async function socdRead() {
+  if (!tr) return;
+  const p = Number($('socd-primary').value), s = Number($('socd-secondary').value);
+  if (!p || !s) return;
+  const r = await tr.request(42, concat(fVarint(1, p), fVarint(2, s)));
+  const f = decodeFields(r);
+  if (gv(f, 1, 0) === 3) {
+    const ef = decodeFields(gb(f, 7) || new Uint8Array(0));
+    const msg = new TextDecoder().decode(gb(ef, 2) || new Uint8Array(0));
+    $('socd-meta').textContent = '未找到该 SOCD 对: ' + msg;
+    return;
+  }
+  const cf = decodeFields(gb(f, 42) || new Uint8Array(0));
+  $('socd-strategy').value = String(gv(cf, 3));
+  $('socd-enabled').checked = !!gv(cf, 5);
+  $('socd-priority').value = String(gv(cf, 4));
+  $('socd-meta').textContent = 'found · strategy ' + gv(cf, 3) + ' · enabled ' + !!gv(cf, 5) + ' · priority ' + gv(cf, 4);
+}
+
+$('btn-socd-read').onclick = () => socdRead().catch(e => $('socd-meta').textContent = '读取失败: ' + e.message);
+
+$('btn-socd-set').onclick = async () => {
+  try {
+    const p = Number($('socd-primary').value), s = Number($('socd-secondary').value);
+    const st = Number($('socd-strategy').value), pri = Number($('socd-priority').value), en = $('socd-enabled').checked;
+    if (p === s) { $('socd-meta').textContent = 'primary 和 secondary 必须不同'; return; }
+    await tr.message(1, 42, concat(fVarint(1, p), fVarint(2, s), fVarint(3, st), fVarint(4, pri), fVarint(5, en ? 1 : 0)));
+    await sleep(150);
+    await socdRead();
+    $('socd-meta').textContent = '✓ 已设置 · ' + $('socd-meta').textContent;
+  } catch (e) { $('socd-meta').textContent = '设置失败: ' + e.message; }
 };
 
 function renderLive(ks) {
@@ -279,6 +478,12 @@ function demo() {
   renderLive([{code:458756,level:65},{code:458757,level:32},{code:458760,level:88},{code:458759,level:12}]);
   $('live-meta').textContent = 'streaming 20 ms (orig 0)';
   setStatus('演示数据（未连接）');
+  fillKeySelects([458756,458757,458758,458759,458760].map(c => ({code:c})));
+  $('light-mode').value = '4'; $('light-bright').value = '120'; $('light-brightval').textContent = '120';
+  $('light-color').value = '#33ccff'; $('light-speed').value = '45';
+  $('light-meta').textContent = 'mode 4 WAVE · brightness 120 · rgb #33ccff · speed 45';
+  $('socd-strategy').value = '1'; $('socd-enabled').checked = true;
+  $('socd-meta').textContent = 'found · strategy 1 · enabled true · priority 458756';
 }
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
