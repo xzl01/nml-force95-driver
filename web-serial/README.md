@@ -50,7 +50,8 @@ python3 -m http.server 8000     # 只是静态文件服务器，不做任何串�
 - 阈值：读 KeyConfiguration 表 + 行内修改（写 field8 → 1200ms 后读回验证）
 - 灯光：读 field48；写 field44（mode 0–13 / brightness / rgb / speed）；可选 Store(49) 后读回；关灯
 - SOCD：field42 get/set（primary/secondary/strategy/enabled/priority）
-- Mac / Win 键位：交换 LAlt↔LGUI、RAlt↔RGUI（设备无 RGUI，LAlt/LGUI 生效）；读回 sensor 映射验证；localStorage 记状态
+- Mac / Win 键位：用 KeyMacro union（官方“自定义按键”机制）交换 LAlt↔LGUI / RAlt↔RGUI 的输出（设备无 RGUI，LAlt/LGUI 生效）；
+  启动时检测并还原旧版 field1 交换（SENSOR_WIN 基线）；commitUnions + memory 验证；localStorage 记状态
 - 快速触发 RT：读/写 rapid trigger union（delta down/up + threshold），走完整保护序列 + memory 回读验证
 - KeyData 实时压感（20ms）
 

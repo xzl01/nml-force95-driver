@@ -178,6 +178,16 @@ export function unionRtInfo(u) {
   return null;
 }
 
+export function buildKeymacroUnion(key, out) {
+  const press = concat(fBytes(1, new Uint8Array(0)), fVarint(2, out), fVarint(3, 1));
+  const release = concat(fBytes(1, new Uint8Array(0)), fVarint(2, out));
+  const km = concat(fBytes(5, fBytes(2, press)), fBytes(6, fBytes(2, release)));
+  const act = concat(fVarint(1, 5000 + (key & 0xffff) * 10), fBytes(3, km));
+  const zb = new Uint8Array(8); new DataView(zb.buffer).setFloat64(0, 1.0, true);
+  const zone = concat(emitVarint(2 * 8 + 1), zb, fBytes(4, act));
+  return concat(fBytes(2, zone), fVarint(4, key));
+}
+
 export class Transport {
   constructor() {
     this.port = null; this.reader = null; this.writer = null;

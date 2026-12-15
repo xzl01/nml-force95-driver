@@ -221,7 +221,7 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
@@ -604,52 +604,75 @@ $('btn-rt-set').onclick = async () => {
   } catch (e) { $('rt-meta').textContent = '设置失败: ' + e.message; }
 };
 
-const SWAPCODE = {458978:458979, 458979:458978, 458982:458983, 458983:458982};
+const MOD_PAIRS = [[458978, 458979], [458982, 458983]];
+const SENSOR_WIN = {'458978': '34', '458979': '33', '458982': '77'};
+const FLIP = {458978: 458979, 458979: 458978, 458982: 458983, 458983: 458982};
 let KB_SWAP = (function () { try { return localStorage.getItem('nml.kbmode') === 'mac'; } catch (e) { return false; } })();
-function setKbMeta() {
-  $('kbmode-meta').textContent = KB_SWAP
-    ? 'Mac 键位 · Alt ↔ Command(GUI) 已交换'
-    : 'Win 键位（默认） · Alt = Option / GUI = Win';
-}
-setKbMeta();
+function hexOfBytes(b) { let s = ''; for (const x of b) s += x.toString(16).padStart(2, '0'); return s; }
 function sensorSigOf(cfg) {
   const d = {};
   for (const [fn, wt, v] of decodeFields(cfg)) if (fn === 1 && wt === 2) {
     const ef = decodeFields(v); const code = gv(ef, 1);
-    if (SWAPCODE[code]) d[code] = Array.from(gb(ef, 2) || new Uint8Array(0)).join(',');
+    if (code === 458978 || code === 458979 || code === 458982 || code === 458983) d[code] = hexOfBytes(gb(ef, 2) || new Uint8Array(0));
   }
   return d;
 }
-async function swapAltGui() {
+function isSwappedSig(sig) {
+  for (const [a, b] of MOD_PAIRS) {
+    if (sig[a] !== undefined && sig[b] !== undefined && sig[a] === SENSOR_WIN[String(b)] && sig[b] === SENSOR_WIN[String(a)]) return true;
+  }
+  return false;
+}
+async function swapField1() {
   const cfg = gb(decodeFields(await tr.request(8)), 8);
-  const before = sensorSigOf(cfg);
   const out = [];
   for (const [fn, wt, val] of decodeFields(cfg)) {
     if (fn === 1 && wt === 2) {
       const ef = decodeFields(val); const code = gv(ef, 1);
-      if (SWAPCODE[code]) { out.push([fn, wt, encodeFields(ef.map(x => x[0] === 1 ? [x[0], x[1], SWAPCODE[code]] : x))]); continue; }
+      if (FLIP[code]) { out.push([fn, wt, encodeFields(ef.map(x => x[0] === 1 ? [x[0], x[1], FLIP[code]] : x))]); continue; }
     }
     out.push([fn, wt, val]);
   }
   await tr.message(1, 8, encodeFields(out));
   await sleep(1200);
-  const cfg2 = gb(decodeFields(await tr.request(8)), 8);
-  const after = sensorSigOf(cfg2);
-  let ok = true;
-  for (const c of Object.keys(before)) { if (after[SWAPCODE[Number(c)]] !== before[c]) ok = false; }
-  return { ok, before, after };
 }
-$('btn-kbmode').onclick = async () => {
+async function ensureModifierBase() {
+  const cfg = gb(decodeFields(await tr.request(8)), 8);
+  if (isSwappedSig(sensorSigOf(cfg))) { await swapField1(); await sleep(200); }
+}
+function setKbMeta() {
+  $('kbmode-meta').textContent = KB_SWAP
+    ? 'Mac 键位 · LAlt↔LGUI 已用 KeyMacro 交换'
+    : 'Win 键位（默认）';
+}
+setKbMeta();
+async function setKbMode(mac) {
   try {
-    const r = await swapAltGui();
-    if (r.ok) {
-      KB_SWAP = !KB_SWAP;
-      try { localStorage.setItem('nml.kbmode', KB_SWAP ? 'mac' : 'win'); } catch (e) {}
-      setKbMeta();
-      $('kbmode-meta').textContent = '✓ ' + $('kbmode-meta').textContent;
-    } else $('kbmode-meta').textContent = '✗ 读回映射不符合预期（未切换状态）';
+    await ensureModifierBase();
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const cfg = gb(decodeFields(await tr.request(8)), 8);
+    const kc = parseKeyConfig(cfg);
+    const have = new Set(kc.keys.map(k => k.code));
+    const unions = await effectiveUnions(pf);
+    const modset = new Set([458978, 458979, 458982, 458983]);
+    const out = unions.filter(u => !modset.has(gv(decodeFields(u), 4)));
+    if (mac) {
+      for (const [a, b] of MOD_PAIRS) if (have.has(a) && have.has(b)) {
+        out.push(buildKeymacroUnion(a, b)); out.push(buildKeymacroUnion(b, a));
+      }
+    }
+    const thOf = {}; for (const k of kc.keys) thOf[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+    const srt = {};
+    for (const u of out) { const ri = unionRtInfo(u); if (ri) { const t = thOf[ri.key]; if (t !== null && t !== undefined) srt[ri.key] = t; } }
+    const r = await commitUnions(out, srt);
+    if (!r.ok) { $('kbmode-meta').textContent = '✗ ' + r.error; return; }
+    KB_SWAP = mac;
+    try { localStorage.setItem('nml.kbmode', mac ? 'mac' : 'win'); } catch (e) {}
+    setKbMeta();
+    $('kbmode-meta').textContent = '✓ ' + $('kbmode-meta').textContent;
   } catch (e) { $('kbmode-meta').textContent = '切换失败: ' + e.message; }
-};
+}
+$('btn-kbmode').onclick = () => setKbMode(!KB_SWAP);
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
 </script>
