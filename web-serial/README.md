@@ -1,5 +1,9 @@
 # NML Force95 · Web Serial 静态网页驱动
 
+![preview](preview.png)
+
+> ?demo=1 可看演示数据（无需设备）
+
 **不需要 Python。** 浏览器用 Web Serial API 直接打开 NML Force Sensor 的串口。
 
 ## 文件

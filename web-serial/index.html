@@ -3,57 +3,138 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NML Force95 · Web Serial 驱动</title>
+<title>NML Force95 · Web Serial 控制台</title>
 <style>
-  body { font-family: -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; margin: 24px auto; max-width: 1000px; padding: 0 16px; color: #1c1c1c; }
-  h1 { font-size: 22px; margin-bottom: 4px; }
-  h2 { font-size: 16px; margin: 24px 0 8px; }
-  .sub, .note { color: #666; font-size: 13px; }
-  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 14px 0; }
-  button { padding: 6px 14px; border: 1px solid #bbb; border-radius: 6px; background: #f6f6f6; font-size: 14px; cursor: pointer; }
-  button:disabled { opacity: .45; cursor: default; }
-  #status { color: #333; }
-  pre { background: #f5f5f5; padding: 10px; border-radius: 6px; overflow: auto; }
-  table { border-collapse: collapse; width: 100%; font-size: 13px; }
-  th, td { border-bottom: 1px solid #ddd; padding: 3px 8px; text-align: left; }
-  .scroll { max-height: 320px; overflow: auto; border: 1px solid #eee; }
-  #live { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
-  .lv { border: 1px solid #ccc; border-radius: 4px; padding: 2px 8px; background: #fafafa; }
-  .err { color: #b00020; }
-  .ok { color: #116611; }
+:root{
+  --bg:#070b11; --panel:rgba(14,22,32,.86); --line:rgba(126,167,204,.16);
+  --text:#e9f1fb; --muted:#7e95ad; --mint:#2ee6b6; --blue:#5f9bff;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:#070b11; color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  min-height:100vh; overflow-x:hidden;
+}
+body::before{content:""; position:fixed; inset:0; pointer-events:none; z-index:-2;
+  background:
+    radial-gradient(820px 520px at 12% -8%, rgba(46,230,182,.16), transparent 60%),
+    radial-gradient(720px 500px at 98% 2%, rgba(95,155,255,.15), transparent 62%),
+    linear-gradient(180deg,#070b11,#060a10 70%);
+}
+body::after{content:""; position:fixed; inset:0; pointer-events:none; z-index:-1;
+  background-image:linear-gradient(rgba(255,255,255,.028) 1px, transparent 1px),linear-gradient(90deg,rgba(255,255,255,.028) 1px, transparent 1px);
+  background-size:44px 44px;
+  -webkit-mask-image:radial-gradient(circle at 50% 0%, black, transparent 75%);
+  mask-image:radial-gradient(circle at 50% 0%, black, transparent 75%);
+}
+.wrap{max-width:1100px;margin:0 auto;padding:36px 22px 60px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:18px;margin-bottom:20px}
+.brand{display:flex;align-items:center;gap:14px}
+.logo{width:54px;height:54px;border-radius:14px;background:linear-gradient(135deg,#123b3a,#122236);
+  border:1px solid rgba(46,230,182,.35);display:grid;place-items:center;font-weight:800;
+  font-family:ui-monospace,Menlo,monospace;font-size:17px;color:var(--mint);
+  box-shadow:inset 0 0 28px rgba(46,230,182,.18);letter-spacing:.01em}
+.eyebrow{font-size:10px;letter-spacing:.24em;color:var(--mint);font-weight:700}
+h1{font-size:26px;margin:4px 0 0;letter-spacing:-.02em}
+.status{display:flex;align-items:center;gap:8px;padding:7px 14px;border:1px solid var(--line);
+  border-radius:999px;font-size:13px;color:var(--muted);background:rgba(12,18,26,.72);max-width:380px}
+.dot{width:8px;height:8px;border-radius:50%;background:#5a6a7c;flex:none}
+.dot.ok{background:var(--mint);box-shadow:0 0 10px var(--mint)}
+.dot.err{background:#ff6b6b;box-shadow:0 0 10px #ff6b6b}
+#status.ok{color:var(--mint)} #status.err{color:#ff8a8a}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:20px}
+.btn{appearance:none;border:1px solid var(--line);background:rgba(16,25,37,.8);color:var(--text);
+  border-radius:10px;padding:10px 18px;font-size:14px;font-weight:600;cursor:pointer}
+.btn:hover:not(:disabled){border-color:rgba(46,230,182,.5)}
+.btn.primary{background:linear-gradient(135deg,#2ee6b6,#5f9bff);color:#05131b;border:none;
+  box-shadow:0 8px 24px rgba(46,230,182,.22)}
+.btn:disabled{opacity:.32;cursor:default}
+.tiny{font-size:12px;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 22px;
+  margin-bottom:16px;backdrop-filter:blur(8px)}
+.cardhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px}
+.kicker{font-size:10px;letter-spacing:.22em;color:var(--muted)}
+.card h2{margin:2px 0 0;font-size:17px;letter-spacing:-.01em}
+.chip{font-size:11px;border:1px solid var(--line);border-radius:6px;padding:3px 8px;color:var(--muted);letter-spacing:.08em}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.stat{border:1px solid var(--line);background:rgba(10,16,24,.7);border-radius:12px;padding:12px 14px}
+.stat .k{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.12em}
+.stat .v{font-size:16px;margin-top:5px;word-break:break-all}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums}
+.placeholder{color:var(--muted);font-size:13px}
+.tscroll{max-height:330px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+thead th{position:sticky;top:0;background:#0d1621;color:var(--muted);font-size:11px;letter-spacing:.09em;
+  text-transform:uppercase;text-align:left;padding:8px 12px;border-bottom:1px solid var(--line)}
+tbody td{padding:7px 12px;border-bottom:1px solid rgba(126,167,204,.08)}
+tbody tr:hover{background:rgba(46,230,182,.05)}
+.klabel{color:var(--mint);font-weight:600}
+.live{display:flex;flex-wrap:wrap;gap:8px;min-height:54px}
+.lv{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:9px;
+  padding:6px 10px;background:rgba(10,16,24,.7);min-width:150px}
+.lvname{width:60px;font-family:ui-monospace,Menlo,monospace;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lvbar{flex:1;height:6px;background:rgba(255,255,255,.07);border-radius:99px;overflow:hidden}
+.lvbar>i{display:block;height:100%;background:linear-gradient(90deg,#2ee6b6,#5f9bff);border-radius:99px;transition:width .08s linear}
+.lvval{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--muted);width:32px;text-align:right}
+.footnote{color:var(--muted);font-size:12px;line-height:1.7;margin-top:22px}
+@media(max-width:700px){.wrap{padding:22px 14px 40px}.top{align-items:flex-start;flex-direction:column}.status{max-width:100%}h1{font-size:22px}}
 </style>
 </head>
 <body>
-<h1>NML Force95 · Web Serial 驱动</h1>
-<p class="sub">纯静态 —— 浏览器直接通过 Web Serial 与键盘通信，不需要 Python。</p>
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">F95</div>
+      <div>
+        <div class="eyebrow">NML FORCE 95 · WEB SERIAL</div>
+        <h1>Web Serial 控制台</h1>
+      </div>
+    </div>
+    <div class="status"><span id="dot" class="dot"></span><span id="status">未连接</span></div>
+  </header>
 
-<div class="bar">
-  <button id="btn-connect">连接设备</button>
-  <button id="btn-disconnect" disabled>断开</button>
-  <span id="status">未连接</span>
+  <div class="actions">
+    <button class="btn primary" id="btn-connect">连接设备</button>
+    <button class="btn" id="btn-disconnect" disabled>断开</button>
+    <span class="tiny">桌面版 Chrome / Edge · HTTPS 或 localhost · 弹窗里选 NML Force Sensor 串口</span>
+  </div>
+
+  <section class="card">
+    <div class="cardhead">
+      <div><div class="kicker">DEVICE</div><h2>设备信息</h2></div>
+      <span class="chip">HANDSHAKE</span>
+    </div>
+    <div id="info" class="stats"><div class="placeholder">连接设备后显示 …</div></div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
+      <div><div class="kicker">KEY CONFIGURATION</div><h2>压力阈值 <span id="th-meta" class="tiny"></span></h2></div>
+      <button class="btn" id="btn-th" disabled>读取阈值</button>
+    </div>
+    <div class="tscroll"><table>
+      <thead><tr><th>键</th><th>code</th><th>按下阈值</th><th>up (raw)</th></tr></thead>
+      <tbody id="th-body"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
+      <div><div class="kicker">KEYDATA STREAM</div><h2>实时压感 <span id="live-meta" class="tiny"></span></h2></div>
+      <button class="btn" id="btn-mon" disabled>开始压感监控</button>
+    </div>
+    <div id="live" class="live"><div class="placeholder">— 等待按压 —</div></div>
+  </section>
+
+  <p class="footnote">最小版 Web Serial 移植：连接 / 握手 / 设备信息 / 读阈值 / 实时 KeyData。灯光、压力动作、RT、SOCD 等还没搬过来。<br>本页只做浏览器与串口之间的本地通信，不上传任何数据。</p>
 </div>
-<p class="note">需要桌面版 Chrome / Edge（Safari、Firefox 不支持 Web Serial）。HTTPS 或 localhost 才可用 —— GitHub Pages 是 HTTPS，满足条件。
-点击「连接设备」后，在浏览器弹窗里选 NML Force Sensor 的串口（VID 0483 / PID 5740）。</p>
-
-<h2>设备信息</h2>
-<pre id="info">—</pre>
-
-<h2>压力阈值 <button id="btn-th" disabled>读取阈值</button> <span id="th-meta" class="sub"></span></h2>
-<div class="scroll"><table>
-<thead><tr><th>键</th><th>code</th><th>按下阈值</th><th>up (raw)</th></tr></thead>
-<tbody id="th-body"></tbody>
-</table></div>
-
-<h2>实时压感（KeyData） <button id="btn-mon" disabled>开始压感监控</button> <span id="live-meta" class="sub"></span></h2>
-<div id="live">—</div>
-
-<p class="note">本页是最小版 Web Serial 移植：连接 / 握手 / 设备信息 / 读阈值 / 实时 KeyData。灯光、压力动作、RT、SOCD 等还没搬过来。</p>
 
 <script type="module">
 import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint } from './proto.js';
 
 let HID = {};
-fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; });
+fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -69,12 +150,29 @@ function label(code) {
   return '0x' + code.toString(16).toUpperCase().padStart(8, '0');
 }
 
-function setStatus(t, cls) { $('status').textContent = t; $('status').className = cls || ''; }
+function setStatus(t, cls) {
+  const s = $('status'); s.textContent = t; s.className = cls || '';
+  $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+}
 
 function connected(on) {
   $('btn-disconnect').disabled = !on;
   $('btn-th').disabled = !on;
   $('btn-mon').disabled = !on;
+}
+
+function showInfo(info) {
+  const el = $('info'); el.textContent = '';
+  const tiles = [
+    ['设备', info.name], ['固件', info.firmware], ['版本', info.revision],
+    ['协议', info.protocol], ['库', info.lib], ['Serial', info.serial_hex]
+  ];
+  for (const [k, v] of tiles) {
+    const d = document.createElement('div'); d.className = 'stat';
+    const a = document.createElement('div'); a.className = 'k'; a.textContent = k;
+    const b = document.createElement('div'); b.className = 'v mono'; b.textContent = v;
+    d.appendChild(a); d.appendChild(b); el.appendChild(d);
+  }
 }
 
 $('btn-connect').onclick = async () => {
@@ -87,8 +185,8 @@ $('btn-connect').onclick = async () => {
     setStatus('已打开串口，握手…');
     const hs = await tr.handshake();
     const info = parseDevice(hs);
-    $('info').textContent = JSON.stringify(info, null, 2);
-    setStatus('已连接: ' + info.name + ' · fw ' + info.firmware, 'ok');
+    showInfo(info);
+    setStatus('已连接 · ' + info.name + ' · fw ' + info.firmware, 'ok');
     connected(true);
   } catch (e) {
     setStatus('连接失败: ' + e.message, 'err');
@@ -111,24 +209,31 @@ $('btn-th').onclick = async () => {
     const tb = $('th-body'); tb.textContent = '';
     for (const k of kc.keys) {
       const row = document.createElement('tr');
-      const td = (t) => { const c = document.createElement('td'); c.textContent = t; row.appendChild(c); };
-      td(label(k.code)); td('0x' + k.code.toString(16).toUpperCase().padStart(8, '0'));
-      td(k.down === null ? '—' : String(Math.floor(k.down / 100)));
-      td(k.up === null ? '—' : String(k.up));
+      const td = (t, cls) => { const c = document.createElement('td'); c.textContent = t; if (cls) c.className = cls; row.appendChild(c); };
+      td(label(k.code), 'klabel'); td('0x' + k.code.toString(16).toUpperCase().padStart(8, '0'), 'mono');
+      td(k.down === null ? '—' : String(Math.floor(k.down / 100)), 'mono');
+      td(k.up === null ? '—' : String(k.up), 'mono');
       tb.appendChild(row);
     }
-    $('th-meta').textContent = 'name=' + kc.name + ' · v' + kc.version.join('.') + ' · mode ' + kc.mode + ' · ' + kc.keys.length + ' keys';
-  } catch (e) { $('th-meta').textContent = '读取失败: ' + e.message; $('th-meta').className = 'sub err'; }
+    const m = $('th-meta'); m.textContent = kc.name + ' · v' + kc.version.join('.') + ' · mode ' + kc.mode + ' · ' + kc.keys.length + ' keys';
+    m.className = 'tiny';
+  } catch (e) { $('th-meta').textContent = '读取失败: ' + e.message; }
 };
 
 function renderLive(ks) {
   const arr = ks.filter(k => k.level > 0).sort((a, b) => b.level - a.level).slice(0, 16);
   const el = $('live'); el.textContent = '';
-  if (!arr.length) { el.textContent = '（无按压）'; return; }
+  if (!arr.length) {
+    const d = document.createElement('div'); d.className = 'placeholder'; d.textContent = '— 等待按压 —';
+    el.appendChild(d); return;
+  }
   for (const k of arr) {
-    const d = document.createElement('span'); d.className = 'lv';
-    d.textContent = label(k.code) + ' ' + k.level + '%';
-    el.appendChild(d);
+    const d = document.createElement('div'); d.className = 'lv';
+    const n = document.createElement('span'); n.className = 'lvname'; n.textContent = label(k.code);
+    const bar = document.createElement('div'); bar.className = 'lvbar';
+    const i = document.createElement('i'); i.style.width = k.level + '%'; bar.appendChild(i);
+    const v = document.createElement('span'); v.className = 'lvval'; v.textContent = k.level + '%';
+    d.appendChild(n); d.appendChild(bar); d.appendChild(v); el.appendChild(d);
   }
 }
 
@@ -153,13 +258,28 @@ $('btn-mon').onclick = async () => {
     const r2 = await tr.request(13);
     const iv = gv(decodeFields(gb(decodeFields(r2), 13) || new Uint8Array(0)), 1, 0);
     mon.on = true;
-    tr.onKeyData = (kd) => { try { renderLive(parseKeyData(kd)); } catch (e) {} };
+    tr.onKeyData = kd => { try { renderLive(parseKeyData(kd)); } catch (e) {} };
     $('btn-mon').textContent = '停止压感监控';
     $('live-meta').textContent = 'streaming ' + iv + ' ms (orig ' + mon.orig + ')';
-  } catch (e) {
-    $('live-meta').textContent = '启动失败: ' + e.message;
-  }
+  } catch (e) { $('live-meta').textContent = '启动失败: ' + e.message; }
 };
+
+
+function demo() {
+  showInfo({ name: 'Force95', firmware: '1.0.9', revision: 'AA5', protocol: '1.0.9', lib: '1.0.0', serial_hex: 'cdabf1f5e6bda45f39e339e320016805' });
+  const tb = $('th-body'); tb.textContent = '';
+  for (const [c, d] of [[458756,20],[458757,20],[458758,28],[458759,20],[458760,40]]) {
+    const row = document.createElement('tr');
+    for (const [t, cl] of [[label(c),'klabel'],['0x' + c.toString(16).toUpperCase().padStart(8,'0'),'mono'],[String(d),'mono'],['200','mono']]) {
+      const td = document.createElement('td'); td.textContent = t; if (cl) td.className = cl; row.appendChild(td);
+    }
+    tb.appendChild(row);
+  }
+  $('th-meta').textContent = 'FORCE95 · v1.0.0 · mode 0 · 95 keys';
+  renderLive([{code:458756,level:65},{code:458757,level:32},{code:458760,level:88},{code:458759,level:12}]);
+  $('live-meta').textContent = 'streaming 20 ms (orig 0)';
+  setStatus('演示数据（未连接）');
+}
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
 </script>
