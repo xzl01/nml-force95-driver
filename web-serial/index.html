@@ -211,17 +211,68 @@ input[type=range]{width:150px;accent-color:#2ee6b6}
 
   <section class="card">
     <div class="cardhead">
+      <div><div class="kicker">FORCE ACTIONS</div><h2>压力动作</h2></div>
+      <div class="ctlrow">
+        <button class="btn small" id="btn-ac-read" disabled>读取动作</button>
+        <button class="btn small" id="btn-ac-set" disabled>应用</button>
+        <button class="btn small" id="btn-ac-clear" disabled>清除此键</button>
+      </div>
+    </div>
+    <div class="formrow">
+      <label>源键 <select id="ac-key"></select></label>
+      <label>类型 <select id="ac-type">
+        <option value="keymacro">KeyMacro 两段（轻/重）</option>
+        <option value="analog">模拟输入 (AnalogMacro)</option>
+        <option value="gamepad">手柄按钮 (Gamepad)</option>
+      </select></label>
+      <label>分割% <input id="ac-split" type="number" min="11" max="99" value="50"></label>
+      <label>低输出 <select id="ac-low"></select></label>
+      <label>高输出 <select id="ac-high"></select></label>
+    </div>
+    <div class="formrow">
+      <label>轴 <select id="ac-axis">
+        <option value="4278255664">X</option>
+        <option value="4278255665">Y</option>
+        <option value="4278255666">Z</option>
+        <option value="4278255667">RX</option>
+        <option value="4278255668">RY</option>
+        <option value="4278255669">RZ</option>
+      </select></label>
+      <label><input id="ac-pos" type="checkbox" checked> 正方向</label>
+      <label>手柄键 <select id="ac-gp">
+        <option value="4278255617">A</option>
+        <option value="4278255618">B</option>
+        <option value="4278255619">X</option>
+        <option value="4278255620">Y</option>
+        <option value="4278255621">LB</option>
+        <option value="4278255622">RB</option>
+        <option value="4278255623">Back</option>
+        <option value="4278255624">Start</option>
+        <option value="4278255625">LS</option>
+        <option value="4278255626">RS</option>
+        <option value="4278255627">Guide</option>
+        <option value="4278255680">DPAD↑</option>
+        <option value="4278255681">DPAD→</option>
+        <option value="4278255682">DPAD↓</option>
+        <option value="4278255683">DPAD←</option>
+      </select></label>
+    </div>
+    <div id="ac-meta" class="tiny">—</div>
+  </section>
+
+  <section class="card">
+    <div class="cardhead">
       <div><div class="kicker">KEYDATA STREAM</div><h2>实时压感 <span id="live-meta" class="tiny"></span></h2></div>
       <button class="btn" id="btn-mon" disabled>开始压感监控</button>
     </div>
     <div id="live" class="live"><div class="placeholder">— 等待按压 —</div></div>
   </section>
 
-  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 快速触发 RT / Mac·Win 键位 / 实时 KeyData。<br>还没搬：压力动作（KeyMacro/Analog）、零点校准、备份等。本页只做本地串口通信，不上传数据。</p>
+  <p class="footnote">已搬：连接 / 握手 / 设备信息 / 读阈值 + 写入 / 灯光（模式·亮度·颜色·速度·Store）/ SOCD / 快速触发 RT / Mac·Win 键位 / 压力动作 / 实时 KeyData。<br>还没搬：零点校准、备份/恢复、官方内置配置等。本页只做本地串口通信，不上传数据。</p>
 </div>
 
 <script type="module">
-import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, fBytes, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion } from './proto.js';
+import { Transport, decodeFields, gb, gv, parseDevice, parseKeyConfig, parseKeyData, fVarint, fBytes, concat, encodeFields, parseLight, lightProfileBody, blocksCost, buildRtUnion, unionRtInfo, buildKeymacroUnion, buildKeymacroZonesUnion, buildAnalogUnion, buildGamepadUnion, describeUnion } from './proto.js';
 
 let HID = {};
 fetch('./hid_names.json').then(r => r.json()).then(j => { HID = j; if (new URLSearchParams(location.search).has('demo')) demo(); });
@@ -246,7 +297,7 @@ function setStatus(t, cls) {
 }
 
 function connected(on) {
-  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set','btn-kbmode']) $(id).disabled = !on;
+  for (const id of ['btn-disconnect','btn-th','btn-mon','btn-light-read','btn-light-set','btn-light-off','btn-socd-read','btn-socd-set','btn-rt-read','btn-rt-set','btn-kbmode','btn-ac-read','btn-ac-set','btn-ac-clear']) $(id).disabled = !on;
 }
 
 function showInfo(info) {
@@ -291,7 +342,7 @@ $('btn-disconnect').onclick = async () => {
 let LAST_KEYS = null;
 
 function fillKeySelects(keys) {
-  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority', 'rt-key']) {
+  for (const id of ['socd-primary', 'socd-secondary', 'socd-priority', 'rt-key', 'ac-key', 'ac-low', 'ac-high']) {
     const sel = $(id); if (!sel) continue;
     const cur = sel.value;
     sel.textContent = '';
@@ -675,6 +726,60 @@ async function setKbMode(mac) {
   } catch (e) { $('kbmode-meta').textContent = '切换失败: ' + e.message; }
 }
 $('btn-kbmode').onclick = () => setKbMode(!KB_SWAP);
+
+function unionKeyOf(u) { return gv(decodeFields(u), 4); }
+async function readActions() {
+  const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+  const unions = await effectiveUnions(pf);
+  $('ac-meta').textContent = unions.length ? unions.map(u => label(unionKeyOf(u)) + ' · ' + describeUnion(u)).join('   |   ') : '（无压力动作 / union）';
+}
+$('btn-ac-read').onclick = () => readActions().catch(e => $('ac-meta').textContent = '读取失败: ' + e.message);
+
+$('btn-ac-set').onclick = async () => {
+  try {
+    const code = Number($('ac-key').value), typ = $('ac-type').value;
+    let u = null;
+    if (typ === 'keymacro') {
+      const sp = Number($('ac-split').value);
+      if (!(sp >= 11 && sp <= 99)) { $('ac-meta').textContent = '分割需 11–99'; return; }
+      u = buildKeymacroZonesUnion(code, [
+        {start: 0, end: sp / 100, out: Number($('ac-low').value)},
+        {start: sp / 100, end: 1, out: Number($('ac-high').value)}
+      ]);
+    } else if (typ === 'analog') {
+      u = buildAnalogUnion(code, Number($('ac-axis').value), $('ac-pos').checked, 100, 1, 1);
+    } else if (typ === 'gamepad') {
+      u = buildGamepadUnion(code, Number($('ac-gp').value));
+    }
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const cfg = gb(decodeFields(await tr.request(8)), 8);
+    const unions = await effectiveUnions(pf);
+    const out = unions.filter(x => unionKeyOf(x) !== code).concat([u]);
+    const kc = parseKeyConfig(cfg); const thOf = {};
+    for (const k of kc.keys) thOf[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+    const srt = {};
+    for (const x of out) { const ri = unionRtInfo(x); if (ri) { const t = thOf[ri.key]; if (t !== null && t !== undefined) srt[ri.key] = t; } }
+    const r = await commitUnions(out, srt);
+    if (r.ok) { await readActions(); $('ac-meta').textContent = '✓ 已应用 · ' + $('ac-meta').textContent; }
+    else $('ac-meta').textContent = '✗ ' + r.error;
+  } catch (e) { $('ac-meta').textContent = '设置失败: ' + e.message; }
+};
+
+$('btn-ac-clear').onclick = async () => {
+  try {
+    const code = Number($('ac-key').value);
+    const pf = gb(decodeFields(await tr.request(9)), 9) || new Uint8Array(0);
+    const cfg = gb(decodeFields(await tr.request(8)), 8);
+    const unions = await effectiveUnions(pf);
+    const out = unions.filter(x => unionKeyOf(x) !== code);
+    const kc = parseKeyConfig(cfg); const thOf = {};
+    for (const k of kc.keys) thOf[k.code] = k.down === null ? null : Math.floor(k.down / 100);
+    const srt = {};
+    for (const x of out) { const ri = unionRtInfo(x); if (ri) { const t = thOf[ri.key]; if (t !== null && t !== undefined) srt[ri.key] = t; } }
+    const r = await commitUnions(out, srt);
+    $('ac-meta').textContent = r.ok ? '✓ 已清除该键的 union' : ('✗ ' + r.error);
+  } catch (e) { $('ac-meta').textContent = '清除失败: ' + e.message; }
+};
 
 window.addEventListener('beforeunload', () => { if (tr) { try { tr.close(); } catch (e) {} } });
 </script>

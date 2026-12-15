@@ -52,7 +52,8 @@ python3 -m http.server 8000     # 只是静态文件服务器，不做任何串�
 - SOCD：field42 get/set（primary/secondary/strategy/enabled/priority）
 - Mac / Win 键位：用 KeyMacro union（官方“自定义按键”机制）交换 LAlt↔LGUI / RAlt↔RGUI 的输出（设备无 RGUI，LAlt/LGUI 生效）；
   启动时检测并还原旧版 field1 交换（SENSOR_WIN 基线）；commitUnions + memory 验证；localStorage 记状态
+- 压力动作：2 区 KeyMacro（轻/重输出，split 11–99）、AnalogMacro（6 轴 ±，value 100）、Gamepad 按钮（15 键）、清除此键 union
 - 快速触发 RT：读/写 rapid trigger union（delta down/up + threshold），走完整保护序列 + memory 回读验证
 - KeyData 实时压感（20ms）
 
-还没搬：压力动作（KeyMacro / Analog）、零点校准、备份/恢复、官方内置配置等。
+还没搬：零点校准、备份/恢复、官方内置配置等。

@@ -188,6 +188,58 @@ export function buildKeymacroUnion(key, out) {
   return concat(fBytes(2, zone), fVarint(4, key));
 }
 
+export function buildKeymacroZonesUnion(key, zones) {
+  const zs = [];
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    const press = concat(fBytes(1, new Uint8Array(0)), fVarint(2, z.out), fVarint(3, 1));
+    const release = concat(fBytes(1, new Uint8Array(0)), fVarint(2, z.out));
+    const km = concat(fBytes(5, fBytes(2, press)), fBytes(6, fBytes(2, release)));
+    const act = concat(fVarint(1, 5000 + (key & 0xffff) * 10 + i), fBytes(3, km));
+    const zb = new Uint8Array(8); new DataView(zb.buffer).setFloat64(0, z.end, true);
+    let zone = concat(emitVarint(2 * 8 + 1), zb, fBytes(4, act));
+    if (z.start) { const sb = new Uint8Array(8); new DataView(sb.buffer).setFloat64(0, z.start, true); zone = concat(emitVarint(1 * 8 + 1), sb, zone); }
+    zs.push(zone);
+  }
+  let u = new Uint8Array(0);
+  for (const z of zs) u = concat(u, fBytes(2, z));
+  return concat(u, fVarint(4, key));
+}
+
+export function buildAnalogUnion(key, code, positive = true, value = 100, devId = 1, devType = 1) {
+  const hd = concat(devId ? fVarint(1, devId) : new Uint8Array(0), fVarint(2, devType));
+  let am = concat(fBytes(1, hd), fVarint(2, code));
+  if (positive) am = concat(am, fVarint(3, 1));
+  if (value) am = concat(am, fVarint(4, value));
+  const act = concat(fVarint(1, 7000 + (key & 0xffff) * 10), fBytes(6, am));
+  const zb = new Uint8Array(8); new DataView(zb.buffer).setFloat64(0, 1.0, true);
+  return concat(fBytes(2, concat(emitVarint(2 * 8 + 1), zb, fBytes(4, act))), fVarint(4, key));
+}
+
+export function buildGamepadUnion(key, out) {
+  const hd = concat(fVarint(1, 1), fVarint(2, 1));
+  const press = concat(fBytes(1, hd), fVarint(2, out), fVarint(3, 1));
+  const release = concat(fBytes(1, hd), fVarint(2, out));
+  const km = concat(fBytes(5, fBytes(2, press)), fBytes(6, fBytes(2, release)));
+  const act = concat(fVarint(1, 9000 + (key & 0xffff) * 10), fBytes(3, km));
+  const zb = new Uint8Array(8); new DataView(zb.buffer).setFloat64(0, 1.0, true);
+  return concat(fBytes(2, concat(emitVarint(2 * 8 + 1), zb, fBytes(4, act))), fVarint(4, key));
+}
+
+export function describeUnion(u) {
+  const uf = decodeFields(u); const k = gv(uf, 4);
+  for (const [n, w, v] of uf) if (n === 2) {
+    const zf = decodeFields(v); const a = zf.find(x => x[0] === 4);
+    if (!a) continue;
+    const af = decodeFields(a[2]);
+    if (af.some(x => x[0] === 3)) return k + ': KeyMacro';
+    if (af.some(x => x[0] === 6)) return k + ': Analog';
+    if (af.some(x => x[0] === 7)) return k + ': RT';
+    if (af.some(x => x[0] === 10)) return k + ': Toggle';
+  }
+  return k + ': ?';
+}
+
 export class Transport {
   constructor() {
     this.port = null; this.reader = null; this.writer = null;
